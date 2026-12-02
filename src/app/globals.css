@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+:root {
+  --kairos-navy-950: #040d1e;
+  --kairos-navy-900: #081833;
+  --kairos-navy-800: #0d244a;
+  --kairos-green: #2bff4d;
+  --kairos-green-soft: #1ed641;
+  --kairos-cyan: #0ea5e9;
+  --kairos-surface: #0b1c3a;
+  --kairos-ink: #f8fafc;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--kairos-navy-950);
+    color: var(--kairos-ink);
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: var(--kairos-navy-950);
+    color: var(--kairos-ink);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.kairos-grid-bg {
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(43, 255, 77, 0.12), transparent 36%),
+    radial-gradient(circle at 80% 10%, rgba(14, 165, 233, 0.16), transparent 38%),
+    linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+  background-size: auto, auto, 44px 44px, 44px 44px;
+}
+
+.kairos-glow-green {
+  box-shadow: 0 0 32px rgba(43, 255, 77, 0.22);
+}
+
+.kairos-glow-cyan {
+  box-shadow: 0 0 36px rgba(14, 165, 233, 0.18);
+}

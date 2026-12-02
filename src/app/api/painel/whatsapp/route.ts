@@ -1,0 +1,185 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { readSessionFromRequest } from "@/lib/auth/session";
+import { getPool } from "@/lib/db";
+import { loadTenantRuntimeContext } from "@/lib/tenant-context";
+import { buildTenantSessionName } from "@/lib/whatsapp/adapter";
+import { WahaGowsAdapter } from "@/lib/whatsapp/waha-gows";
+
+export const dynamic = "force-dynamic";
+
+const actionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("connect") }),
+  z.object({ action: z.literal("refresh_qr") }),
+  z.object({ action: z.literal("disconnect") }),
+  z.object({ action: z.literal("toggle_auto_reply"), enabled: z.boolean() }),
+]);
+
+export async function GET(req: NextRequest) {
+  const session = readSessionFromRequest(req);
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  try {
+    const ctx = await loadTenantRuntimeContext(session.tenantId, session.userId);
+    if (!ctx) {
+      return NextResponse.json({ error: "tenant_not_found" }, { status: 404 });
+    }
+
+    const sessionName = ctx.whatsappSessionName || buildTenantSessionName(session.tenantId);
+    const pool = getPool();
+    let liveStatus = ctx.whatsappStatus;
+    let phoneNumber = ctx.whatsappPhone;
+
+    if (process.env.WAHA_BASE_URL) {
+      try {
+        const waha = new WahaGowsAdapter();
+        const remote = await waha.getStatus(sessionName);
+        liveStatus = remote.status;
+        phoneNumber = remote.phoneNumber ?? phoneNumber;
+
+        await pool.query(
+          `UPDATE whatsapp_sessions
+           SET status = $2, phone_number = COALESCE($3, phone_number), updated_at = now()
+           WHERE tenant_id = $1`,
+          [session.tenantId, liveStatus, phoneNumber],
+        );
+      } catch (err) {
+        console.warn("[painel/whatsapp GET] WAHA status indisponível:", err);
+      }
+    }
+
+    return NextResponse.json({
+      provider: "waha_gows",
+      sessionName,
+      status: liveStatus,
+      phoneNumber,
+      autoReplyEnabled: ctx.autoReplyEnabled,
+      whatsappAllowed: ctx.access.whatsappAllowed,
+      billingOnly: ctx.access.billingOnly,
+    });
+  } catch (err) {
+    console.error("[painel/whatsapp GET] erro:", err);
+    return NextResponse.json({ error: "failed_to_load_whatsapp" }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const session = readSessionFromRequest(req);
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  let raw: unknown;
+  try {
+    raw = await req.json();
+  } catch {
+    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+  }
+
+  const parsed = actionSchema.safeParse(raw);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "invalid_action" }, { status: 400 });
+  }
+
+  try {
+    const ctx = await loadTenantRuntimeContext(session.tenantId, session.userId);
+    if (!ctx) {
+      return NextResponse.json({ error: "tenant_not_found" }, { status: 404 });
+    }
+
+    const pool = getPool();
+    const sessionName = ctx.whatsappSessionName || buildTenantSessionName(session.tenantId);
+    const waha = new WahaGowsAdapter();
+    const payload = parsed.data;
+
+    if (payload.action === "toggle_auto_reply") {
+      await pool.query(
+        "UPDATE whatsapp_sessions SET auto_reply_enabled = $2, updated_at = now() WHERE tenant_id = $1",
+        [session.tenantId, payload.enabled],
+      );
+      return NextResponse.json({ ok: true, autoReplyEnabled: payload.enabled });
+    }
+
+    if (payload.action === "disconnect") {
+      if (process.env.WAHA_BASE_URL) {
+        await waha.disconnectSession(sessionName);
+      }
+      await pool.query(
+        `UPDATE whatsapp_sessions
+         SET status = 'disconnected', phone_number = NULL, updated_at = now()
+         WHERE tenant_id = $1`,
+        [session.tenantId],
+      );
+      await pool.query(
+        `INSERT INTO integration_logs (tenant_id, provider, level, message)
+         VALUES ($1, 'waha_gows', 'info', 'Sessão WhatsApp desconectada pelo usuário.')`,
+        [session.tenantId],
+      );
+      return NextResponse.json({ ok: true, status: "disconnected" });
+    }
+
+    // connect / refresh_qr
+    if (!ctx.access.whatsappAllowed) {
+      return NextResponse.json(
+        {
+          error: "billing_required",
+          message: "Seu teste grátis de 10 dias terminou. Ative um plano para conectar o WhatsApp.",
+        },
+        { status: 402 },
+      );
+    }
+
+    if (payload.action === "connect") {
+      const started = await waha.createAndStartSession(sessionName);
+      const qr = started.status === "connected" ? { status: "connected" as const, qrBase64: null } : await waha.getQrCode(sessionName);
+
+      await pool.query(
+        `UPDATE whatsapp_sessions
+         SET status = $2, phone_number = COALESCE($3, phone_number), last_error = NULL, updated_at = now()
+         WHERE tenant_id = $1`,
+        [session.tenantId, qr.status, started.phoneNumber ?? null],
+      );
+
+      await pool.query(
+        `INSERT INTO integration_logs (tenant_id, provider, level, message)
+         VALUES ($1, 'waha_gows', 'info', 'Solicitada conexão WhatsApp / QR Code.')`,
+        [session.tenantId],
+      );
+
+      return NextResponse.json({
+        ok: true,
+        status: qr.status,
+        qrBase64: qr.qrBase64 ?? null,
+        phoneNumber: started.phoneNumber ?? null,
+      });
+    }
+
+    // refresh_qr
+    const qr = await waha.getQrCode(sessionName);
+    await pool.query(
+      "UPDATE whatsapp_sessions SET status = $2, updated_at = now() WHERE tenant_id = $1",
+      [session.tenantId, qr.status],
+    );
+
+    return NextResponse.json({
+      ok: true,
+      status: qr.status,
+      qrBase64: qr.qrBase64 ?? null,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Erro ao comunicar com WAHA GOWS";
+    console.error("[painel/whatsapp POST] erro:", err);
+    try {
+      await getPool().query(
+        `INSERT INTO integration_logs (tenant_id, provider, level, message)
+         VALUES ($1, 'waha_gows', 'error', $2)`,
+        [session.tenantId, message],
+      );
+    } catch {
+      // ignore secondary log error
+    }
+    return NextResponse.json({ error: "waha_error", message }, { status: 502 });
+  }
+}

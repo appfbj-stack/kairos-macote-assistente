@@ -1,0 +1,46 @@
+# KAIROS Assistente — Infraestrutura dedicada (PostgreSQL 16 + WAHA GOWS)
+# Totalmente isolada do CRM atual (nao compartilha banco nem sessoes WAHA NOWEB).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kairos_assistente
+      POSTGRES_USER: ${POSTGRES_USER:-kairos_assistente}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+    volumes:
+      - kairos_assistente_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kairos_assistente} -d kairos_assistente"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - kairos_assistente_internal
+
+  waha-gows:
+    image: devlikeapro/waha:gows
+    restart: unless-stopped
+    environment:
+      WAHA_API_KEY: "sha512:${WAHA_GOWS_API_KEY_SHA512:?Defina WAHA_GOWS_API_KEY_SHA512 no .env}"
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WHATSAPP_RESTART_ALL_SESSIONS: "True"
+      WAHA_DASHBOARD_ENABLED: "false"
+      WHATSAPP_HOOK_URL: ${APP_PUBLIC_URL:-http://app:3000}/api/webhooks/waha
+      WHATSAPP_HOOK_EVENTS: "message.any,message.ack,session.status,state.change"
+      WHATSAPP_HOOK_HMAC_KEY: ${WAHA_GOWS_WEBHOOK_SECRET:?Defina WAHA_GOWS_WEBHOOK_SECRET no .env}
+    volumes:
+      - waha_gows_sessions:/app/.sessions
+      - waha_gows_media:/app/.media
+    networks:
+      - kairos_assistente_internal
+
+volumes:
+  kairos_assistente_pgdata:
+  waha_gows_sessions:
+  waha_gows_media:
+
+networks:
+  kairos_assistente_internal:
+    driver: bridge

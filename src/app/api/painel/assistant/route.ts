@@ -1,0 +1,407 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { readSessionFromRequest } from "@/lib/auth/session";
+import { getPool } from "@/lib/db";
+import { loadTenantRuntimeContext } from "@/lib/tenant-context";
+import {
+  assertAgentRoleCanPerform,
+  callKairosIntelligence,
+  RolePermissionError,
+} from "@/lib/intelligence/client";
+
+export const dynamic = "force-dynamic";
+
+interface AssistantConfigRow {
+  company_name: string;
+  services_summary: string;
+  business_hours: { texto?: string } | Record<string, unknown>;
+  qualification_questions: string[];
+  handoff_rules: { quando_encaminhar?: string; resumo?: string } | Record<string, unknown>;
+  commercial_info: string;
+  faq: Array<{ pergunta?: string; resposta?: string } | string>;
+  tone_of_voice: string;
+  greeting_message: string;
+}
+
+const ONBOARDING_STEPS = [
+  {
+    field: "company_name" as const,
+    question: "1. Qual é o nome da empresa que devo usar no atendimento?",
+  },
+  {
+    field: "services_summary" as const,
+    question: "2. O que sua empresa oferece? (serviços, produtos ou atendimentos principais)",
+  },
+  {
+    field: "business_hours" as const,
+    question: "3. Quais são os horários de atendimento da sua empresa?",
+  },
+  {
+    field: "faq" as const,
+    question:
+      "4. Quais informações os clientes costumam perguntar mais? (ex.: preços, endereço, convênios, entregas)",
+  },
+  {
+    field: "handoff_rules" as const,
+    question:
+      "5. Quando devemos encaminhar a conversa para você ou para sua equipe humana?",
+  },
+];
+
+function computeCurrentStep(cfg: AssistantConfigRow, onboardingCompleted: boolean): number {
+  if (onboardingCompleted) return 5;
+  if (!cfg.company_name.trim()) return 0;
+  if (!cfg.services_summary.trim()) return 1;
+  const hours = cfg.business_hours as { texto?: string };
+  if (!hours?.texto?.trim()) return 2;
+  if (!Array.isArray(cfg.faq) || cfg.faq.length === 0) return 3;
+  const handoff = cfg.handoff_rules as { quando_encaminhar?: string };
+  if (!handoff?.quando_encaminhar?.trim()) return 4;
+  return 5;
+}
+
+const chatSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+  topic: z
+    .enum([
+      "auto",
+      "greeting",
+      "services",
+      "hours",
+      "questions",
+      "handoff",
+      "commercial",
+      "faq",
+      "tone",
+    ])
+    .optional(),
+});
+
+export async function GET(req: NextRequest) {
+  const session = readSessionFromRequest(req);
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  try {
+    const ctx = await loadTenantRuntimeContext(session.tenantId, session.userId);
+    if (!ctx) {
+      return NextResponse.json({ error: "tenant_not_found" }, { status: 404 });
+    }
+
+    const pool = getPool();
+    const [cfgRes, memRes] = await Promise.all([
+      pool.query<AssistantConfigRow>(
+        `SELECT company_name, services_summary, business_hours, qualification_questions,
+                handoff_rules, commercial_info, faq, tone_of_voice, greeting_message
+         FROM assistant_configs
+         WHERE tenant_id = $1
+         LIMIT 1`,
+        [session.tenantId],
+      ),
+      pool.query<{ id: string; category: string; title: string; content: string }>(
+        `SELECT id, category, title, content
+         FROM business_memories
+         WHERE tenant_id = $1 AND active = true
+         ORDER BY updated_at DESC
+         LIMIT 20`,
+        [session.tenantId],
+      ),
+    ]);
+
+    const config: AssistantConfigRow = cfgRes.rows[0] ?? {
+      company_name: ctx.tenantName,
+      services_summary: "",
+      business_hours: {},
+      qualification_questions: [],
+      handoff_rules: {},
+      commercial_info: "",
+      faq: [],
+      tone_of_voice: "cordial e objetivo",
+      greeting_message: "",
+    };
+
+    const stepIndex = computeCurrentStep(config, ctx.onboardingCompleted);
+
+    let initialGreeting =
+      "Olá! Eu sou o KAIROS. Seu atendimento já está configurado — me diga o que deseja ajustar (horários, serviços, perguntas, encaminhamento, tom de voz ou dúvidas frequentes).";
+
+    if (!ctx.onboardingCompleted) {
+      if (stepIndex <= 1 && !config.services_summary.trim()) {
+        initialGreeting = `Olá! Eu sou o KAIROS. Vou ajudar você a preparar seu atendimento.\n\nPara confirmar: o nome da empresa continua "${config.company_name || ctx.tenantName}" ou prefere outro nome? Se já estiver certo, pode me dizer o que sua empresa oferece.`;
+      } else {
+        const nextPrompt = ONBOARDING_STEPS[Math.min(stepIndex, 4)]?.question ?? "";
+        initialGreeting = `Olá! Eu sou o KAIROS. Vamos continuar preparando seu atendimento.\n\n${nextPrompt}`;
+      }
+    }
+
+    return NextResponse.json({
+      onboardingCompleted: ctx.onboardingCompleted,
+      stepIndex,
+      totalSteps: ONBOARDING_STEPS.length,
+      initialGreeting,
+      config,
+      memories: memRes.rows,
+    });
+  } catch (err) {
+    console.error("[painel/assistant GET] erro:", err);
+    return NextResponse.json({ error: "failed_to_load_assistant" }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const session = readSessionFromRequest(req);
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  let raw: unknown;
+  try {
+    raw = await req.json();
+  } catch {
+    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+  }
+
+  const parsed = chatSchema.safeParse(raw);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "invalid_message" }, { status: 400 });
+  }
+
+  try {
+    assertAgentRoleCanPerform("kairos_admin", "update_config");
+
+    const ctx = await loadTenantRuntimeContext(session.tenantId, session.userId);
+    if (!ctx) {
+      return NextResponse.json({ error: "tenant_not_found" }, { status: 404 });
+    }
+
+    const pool = getPool();
+    const cfgRes = await pool.query<AssistantConfigRow>(
+      `SELECT company_name, services_summary, business_hours, qualification_questions,
+              handoff_rules, commercial_info, faq, tone_of_voice, greeting_message
+       FROM assistant_configs
+       WHERE tenant_id = $1
+       LIMIT 1`,
+      [session.tenantId],
+    );
+
+    const cfg: AssistantConfigRow = cfgRes.rows[0] ?? {
+      company_name: ctx.tenantName,
+      services_summary: "",
+      business_hours: {},
+      qualification_questions: [],
+      handoff_rules: {},
+      commercial_info: "",
+      faq: [],
+      tone_of_voice: "cordial e objetivo",
+      greeting_message: "",
+    };
+
+    const userMessage = parsed.data.message;
+    const topic = parsed.data.topic ?? "auto";
+    let reply = "";
+    let updatedField = "";
+    let onboardingCompleted = ctx.onboardingCompleted;
+
+    if (!ctx.onboardingCompleted) {
+      const stepIndex = computeCurrentStep(cfg, false);
+
+      if (stepIndex === 0) {
+        await pool.query(
+          "UPDATE assistant_configs SET company_name = $2, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, userMessage],
+        );
+        updatedField = "company_name";
+        reply = `Perfeito, registrei o nome "${userMessage}"!\n\n${ONBOARDING_STEPS[1].question}`;
+      } else if (stepIndex === 1) {
+        const lower = userMessage.toLowerCase();
+        // Caso o usuário tenha respondido confirmando nome + serviços juntos ou apenas serviços:
+        await pool.query(
+          "UPDATE assistant_configs SET services_summary = $2, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, userMessage],
+        );
+        updatedField = "services_summary";
+        if (lower.startsWith("sim,") || lower.startsWith("pode manter")) {
+          reply = `Ótimo, anotei seus serviços!\n\n${ONBOARDING_STEPS[2].question}`;
+        } else {
+          reply = `Excelente! Já guardei o que a ${cfg.company_name || ctx.tenantName} oferece.\n\n${ONBOARDING_STEPS[2].question}`;
+        }
+      } else if (stepIndex === 2) {
+        await pool.query(
+          "UPDATE assistant_configs SET business_hours = $2::jsonb, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, JSON.stringify({ texto: userMessage })],
+        );
+        updatedField = "business_hours";
+        reply = `Horário anotado: "${userMessage}".\n\n${ONBOARDING_STEPS[3].question}`;
+      } else if (stepIndex === 3) {
+        const faqItem = [{ pergunta: "Dúvidas mais comuns", resposta: userMessage }];
+        await pool.query(
+          "UPDATE assistant_configs SET faq = $2::jsonb, commercial_info = $3, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, JSON.stringify(faqItem), userMessage],
+        );
+        updatedField = "faq";
+        reply = `Ótimo, já sei responder essas dúvidas comuns!\n\n${ONBOARDING_STEPS[4].question}`;
+      } else {
+        const greeting = `Olá! Seja bem-vindo(a) à ${cfg.company_name || ctx.tenantName}. Como posso te ajudar hoje?`;
+        await pool.query(
+          `UPDATE assistant_configs
+           SET handoff_rules = $2::jsonb,
+               greeting_message = CASE WHEN greeting_message = '' THEN $3 ELSE greeting_message END,
+               updated_at = now()
+           WHERE tenant_id = $1`,
+          [
+            session.tenantId,
+            JSON.stringify({ quando_encaminhar: userMessage }),
+            greeting,
+          ],
+        );
+        await pool.query(
+          "UPDATE tenants SET onboarding_completed = true, updated_at = now() WHERE id = $1",
+          [session.tenantId],
+        );
+        updatedField = "handoff_rules";
+        onboardingCompleted = true;
+        reply = `Tudo pronto! Configurei o atendimento da ${cfg.company_name || ctx.tenantName} com suas regras.\n\nAgora você já pode conectar seu WhatsApp pelo QR Code em Conta / WhatsApp ou continuar conversando comigo quando quiser ajustar mensagens, preços ou horários.`;
+      }
+    } else {
+      // Configuração contínua conversacional
+      const lower = userMessage.toLowerCase();
+      const detectedTopic =
+        topic !== "auto"
+          ? topic
+          : lower.includes("horário") || lower.includes("horario") || lower.includes("abre") || lower.includes("fecha")
+            ? "hours"
+            : lower.includes("serviço") || lower.includes("servico") || lower.includes("produto") || lower.includes("oferece")
+              ? "services"
+              : lower.includes("sauda") || lower.includes("boas-vindas") || lower.includes("boas vindas") || lower.includes("olá")
+                ? "greeting"
+                : lower.includes("pergunta") || lower.includes("perguntar") || lower.includes("qualifica")
+                  ? "questions"
+                  : lower.includes("encaminha") || lower.includes("transfer") || lower.includes("humano")
+                    ? "handoff"
+                    : lower.includes("tom") || lower.includes("formal") || lower.includes("informal") || lower.includes("descontra")
+                      ? "tone"
+                      : lower.includes("preço") || lower.includes("preco") || lower.includes("endereço") || lower.includes("pix") || lower.includes("comercial")
+                        ? "commercial"
+                        : "faq";
+
+      if (detectedTopic === "hours") {
+        await pool.query(
+          "UPDATE assistant_configs SET business_hours = $2::jsonb, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, JSON.stringify({ texto: userMessage })],
+        );
+        updatedField = "business_hours";
+        reply = `Atualizei os horários de atendimento para: "${userMessage}".`;
+      } else if (detectedTopic === "services") {
+        await pool.query(
+          "UPDATE assistant_configs SET services_summary = $2, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, userMessage],
+        );
+        updatedField = "services_summary";
+        reply = "Atualizei a lista de serviços e ofertas que apresento aos seus clientes!";
+      } else if (detectedTopic === "greeting") {
+        await pool.query(
+          "UPDATE assistant_configs SET greeting_message = $2, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, userMessage],
+        );
+        updatedField = "greeting_message";
+        reply = `Combinado! Nova mensagem de boas-vindas salva:\n"${userMessage}"`;
+      } else if (detectedTopic === "questions") {
+        const nextQuestions = Array.isArray(cfg.qualification_questions)
+          ? [...cfg.qualification_questions.slice(-5), userMessage]
+          : [userMessage];
+        await pool.query(
+          "UPDATE assistant_configs SET qualification_questions = $2::jsonb, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, JSON.stringify(nextQuestions)],
+        );
+        updatedField = "qualification_questions";
+        reply = "Perfeito! Passei a incluir essa pergunta durante os primeiros atendimentos.";
+      } else if (detectedTopic === "handoff") {
+        await pool.query(
+          "UPDATE assistant_configs SET handoff_rules = $2::jsonb, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, JSON.stringify({ quando_encaminhar: userMessage })],
+        );
+        updatedField = "handoff_rules";
+        reply = "Regra de encaminhamento atualizada! Sempre que acontecer isso, sinalizo como pendente para você.";
+      } else if (detectedTopic === "tone") {
+        await pool.query(
+          "UPDATE assistant_configs SET tone_of_voice = $2, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, userMessage],
+        );
+        updatedField = "tone_of_voice";
+        reply = `Entendido! Ajustei meu tom de comunicação para: "${userMessage}".`;
+      } else if (detectedTopic === "commercial") {
+        await pool.query(
+          "UPDATE assistant_configs SET commercial_info = $2, updated_at = now() WHERE tenant_id = $1",
+          [session.tenantId, userMessage],
+        );
+        updatedField = "commercial_info";
+        reply = "Informações comerciais atualizadas com sucesso!";
+      } else {
+        await pool.query(
+          `INSERT INTO business_memories (tenant_id, category, title, content, active)
+           VALUES ($1, 'faq', 'Instrução via KAIROS', $2, true)`,
+          [session.tenantId, userMessage],
+        );
+        updatedField = "business_memories";
+        reply = "Anotei essa informação na memória comercial da sua empresa para usar nas próximas respostas!";
+      }
+
+      // Enriquecimento opcional pelo KAIROS Intelligence compartilhado quando configurado
+      if (process.env.KAIROS_INTELLIGENCE_URL && process.env.INTERNAL_SECRET) {
+        try {
+          const remote = await callKairosIntelligence({
+            tenantId: session.tenantId,
+            role: "kairos_admin",
+            userId: session.userId,
+            channel: "in_app",
+            message: `O dono da empresa pediu a seguinte atualização (${updatedField}): ${userMessage}. Responda de forma curta e amigável confirmando o ajuste.`,
+            context: { updatedField, companyName: cfg.company_name || ctx.tenantName },
+          });
+          if (remote.reply?.trim()) {
+            reply = remote.reply.trim();
+          }
+          await pool.query(
+            `INSERT INTO ai_usage_ledger (tenant_id, source, model, prompt_tokens, completion_tokens, tool_calls)
+             VALUES ($1, 'kairos_config', $2, $3, $4, $5)`,
+            [
+              session.tenantId,
+              remote.model ?? "kairos-intelligence",
+              remote.promptTokens ?? 0,
+              remote.completionTokens ?? 0,
+              remote.toolCalls ?? 1,
+            ],
+          );
+        } catch (aiErr) {
+          console.warn("[painel/assistant] fallback local após erro no KAIROS Intelligence:", aiErr);
+        }
+      }
+    }
+
+    const refreshed = await pool.query<AssistantConfigRow>(
+      `SELECT company_name, services_summary, business_hours, qualification_questions,
+              handoff_rules, commercial_info, faq, tone_of_voice, greeting_message
+       FROM assistant_configs
+       WHERE tenant_id = $1
+       LIMIT 1`,
+      [session.tenantId],
+    );
+
+    const updatedConfig = refreshed.rows[0] ?? cfg;
+
+    return NextResponse.json({
+      ok: true,
+      reply,
+      updatedField,
+      onboardingCompleted,
+      stepIndex: computeCurrentStep(updatedConfig, onboardingCompleted),
+      config: updatedConfig,
+    });
+  } catch (err) {
+    if (err instanceof RolePermissionError) {
+      return NextResponse.json({ error: "forbidden_role" }, { status: 403 });
+    }
+    console.error("[painel/assistant POST] erro:", err);
+    return NextResponse.json({ error: "assistant_update_failed" }, { status: 500 });
+  }
+}
