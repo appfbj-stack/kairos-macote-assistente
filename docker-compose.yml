@@ -2,7 +2,7 @@
 # Não compartilha banco de dados nem instância WAHA com o CRM atual.
 
 services:
-  postgres:
+  kairos-assistente-db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -19,7 +19,7 @@ services:
     networks:
       - kairos_assistente_internal
 
-  waha-gows:
+  kairos-assistente-waha:
     image: devlikeapro/waha:gows
     restart: unless-stopped
     environment:
@@ -42,17 +42,17 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     depends_on:
-      postgres:
+      kairos-assistente-db:
         condition: service_healthy
-      waha-gows:
+      kairos-assistente-waha:
         condition: service_started
     expose:
       - "3000"
     environment:
       NODE_ENV: production
-      DATABASE_URL: ${DATABASE_URL:?Defina DATABASE_URL no ambiente}
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-kairos_assistente}:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no ambiente}@kairos-assistente-db:5432/kairos_assistente"
       SESSION_SECRET: ${SESSION_SECRET:?Defina SESSION_SECRET no ambiente}
-      WAHA_GOWS_BASE_URL: ${WAHA_GOWS_BASE_URL:-http://waha-gows:3000}
+      WAHA_GOWS_BASE_URL: "http://kairos-assistente-waha:3000"
       WAHA_GOWS_API_KEY: ${WAHA_GOWS_API_KEY:?Defina WAHA_GOWS_API_KEY no ambiente}
       WAHA_GOWS_WEBHOOK_SECRET: ${WAHA_GOWS_WEBHOOK_SECRET:?Defina WAHA_GOWS_WEBHOOK_SECRET no ambiente}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-https://assistente.kairostecnologia.cloud}
