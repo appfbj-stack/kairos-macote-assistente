@@ -191,13 +191,70 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ai_executed: false, reason: `quota_exceeded:${quota.exceededMetric}` });
   }
 
-  // Chama KAIROS Intelligence com papel restrito de atendente final (`customer_attendant`).
+  const [cfgRes, memRes, histRes] = await Promise.all([
+    pool.query<{
+      company_name: string;
+      services_summary: string;
+      business_hours: Record<string, unknown>;
+      handoff_rules: Record<string, unknown>;
+      commercial_info: string;
+      faq: unknown[];
+      tone_of_voice: string;
+      greeting_message: string;
+    }>(
+      `SELECT company_name, services_summary, business_hours, handoff_rules,
+              commercial_info, faq, tone_of_voice, greeting_message
+       FROM assistant_configs
+       WHERE tenant_id = $1
+       LIMIT 1`,
+      [ctx.tenant_id],
+    ),
+    pool.query<{ category: string; title: string; content: string }>(
+      `SELECT category, title, content
+       FROM business_memories
+       WHERE tenant_id = $1 AND active = true
+       ORDER BY updated_at DESC
+       LIMIT 12`,
+      [ctx.tenant_id],
+    ),
+    pool.query<{ sender_type: "customer" | "ai" | "human"; body: string }>(
+      `SELECT sender_type, body
+       FROM messages
+       WHERE tenant_id = $1 AND conversation_id = $2
+       ORDER BY created_at DESC
+       LIMIT 6`,
+      [ctx.tenant_id, conversationId],
+    ),
+  ]);
+
+  const cfg = cfgRes.rows[0];
+  const recentHistory = histRes.rows
+    .slice()
+    .reverse()
+    .map((m) => ({
+      role: m.sender_type === "customer" ? ("user" as const) : ("assistant" as const),
+      content: m.body,
+    }));
+
+  // Chama KAIROS Intelligence / MiniMax com papel restrito de atendente final (`customer_attendant`).
   const aiResult = await callKairosIntelligence({
     tenantId: ctx.tenant_id,
     role: "customer_attendant",
     channel: "whatsapp",
     senderPhone,
     message: messageText,
+    context: {
+      companyName: cfg?.company_name ?? "",
+      servicesSummary: cfg?.services_summary ?? "",
+      businessHours: cfg?.business_hours ?? {},
+      handoffRules: cfg?.handoff_rules ?? {},
+      commercialInfo: cfg?.commercial_info ?? "",
+      faq: cfg?.faq ?? [],
+      toneOfVoice: cfg?.tone_of_voice ?? "cordial e objetivo",
+      greetingMessage: cfg?.greeting_message ?? "",
+      memories: memRes.rows,
+      recentHistory,
+    },
   });
 
   const sent = await adapter.sendText(sessionName, senderPhone, aiResult.reply);

@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     let liveStatus = ctx.whatsappStatus;
     let phoneNumber = ctx.whatsappPhone;
 
-    if (process.env.WAHA_BASE_URL) {
+    if (process.env.WAHA_GOWS_BASE_URL) {
       try {
         const waha = new WahaGowsAdapter();
         const remote = await waha.getStatus(sessionName);
@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (payload.action === "disconnect") {
-      if (process.env.WAHA_BASE_URL) {
+      if (process.env.WAHA_GOWS_BASE_URL) {
         await waha.disconnectSession(sessionName);
       }
       await pool.query(
