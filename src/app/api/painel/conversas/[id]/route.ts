@@ -114,7 +114,54 @@ export async function POST(
 
     const sessionName = ctx.whatsappSessionName || buildTenantSessionName(session.tenantId);
     const waha = new WahaGowsAdapter();
-    const sent = await waha.sendText(sessionName, conv.contact_phone, payload.text);
+
+    const waStatus = await waha.getStatus(sessionName);
+    if (waStatus.status !== "connected") {
+      await pool.query(
+        "UPDATE whatsapp_sessions SET status = $2, updated_at = now() WHERE tenant_id = $1",
+        [session.tenantId, waStatus.status],
+      );
+      return NextResponse.json(
+        {
+          error: "whatsapp_disconnected",
+          message:
+            "Seu WhatsApp não está conectado no momento. Abra Conta e Plano e reconecte pelo QR Code.",
+        },
+        { status: 409 },
+      );
+    }
+
+    let sent: { externalId: string | null };
+    try {
+      sent = await waha.sendText(sessionName, conv.contact_phone, payload.text);
+    } catch (sendErr) {
+      const rawMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
+      console.error("[painel/conversas/id] falha sendText:", sendErr);
+      try {
+        await pool.query(
+          `INSERT INTO integration_logs (tenant_id, provider, level, message)
+           VALUES ($1, 'waha_gows', 'error', $2)`,
+          [session.tenantId, rawMsg.slice(0, 500)],
+        );
+      } catch {
+        // ignore secondary logging failure
+      }
+
+      const lowerMsg = rawMsg.toLowerCase();
+      const friendlyMessage =
+        lowerMsg.includes("not registered") ||
+        lowerMsg.includes("not on whatsapp") ||
+        lowerMsg.includes("no lid") ||
+        lowerMsg.includes("404") ||
+        lowerMsg.includes("invalid")
+          ? "Este número não foi encontrado no WhatsApp. Confira DDI + DDD + número (ex: 5511999998888)."
+          : `Não foi possível enviar pelo WhatsApp agora. Detalhe: ${rawMsg.slice(0, 140)}`;
+
+      return NextResponse.json(
+        { error: "whatsapp_send_failed", message: friendlyMessage },
+        { status: 502 },
+      );
+    }
 
     await pool.query(
       `INSERT INTO messages (tenant_id, conversation_id, sender_type, body, external_id)

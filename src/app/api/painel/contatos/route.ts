@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { readSessionFromRequest } from "@/lib/auth/session";
 import { getPool } from "@/lib/db";
+import { getBrazilPhoneVariants, normalizeWhatsAppPhone } from "@/lib/whatsapp/adapter";
 import { syncTenantWhatsAppData } from "@/lib/whatsapp/sync";
 
 export const dynamic = "force-dynamic";
@@ -119,20 +120,46 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "contact_not_found" }, { status: 404 });
       }
     } else {
-      const digits = parsed.data.phone.replace(/\D+/g, "");
-      if (digits.length < 8) {
-        return NextResponse.json({ error: "invalid_phone" }, { status: 400 });
+      const normalized = normalizeWhatsAppPhone(parsed.data.phone);
+      if (!normalized) {
+        return NextResponse.json(
+          {
+            error: "invalid_phone",
+            message: "Informe DDD + número (ex: 11999998888 ou 5511999998888).",
+          },
+          { status: 400 },
+        );
       }
-      const upsert = await pool.query<{ id: string }>(
-        `INSERT INTO contacts (tenant_id, phone, name, attendance_status)
-         VALUES ($1, $2, $3, 'manual')
-         ON CONFLICT (tenant_id, phone) DO UPDATE SET
-           name = CASE WHEN contacts.name = '' AND EXCLUDED.name <> '' THEN EXCLUDED.name ELSE contacts.name END,
-           last_contact_at = now()
-         RETURNING id`,
-        [session.tenantId, digits, parsed.data.name ?? ""],
+
+      const variants = getBrazilPhoneVariants(normalized);
+      const existing = await pool.query<{ id: string }>(
+        `SELECT id FROM contacts
+         WHERE tenant_id = $1 AND phone = ANY($2::text[])
+         LIMIT 1`,
+        [session.tenantId, variants.length > 0 ? variants : [normalized]],
       );
-      contactId = upsert.rows[0].id;
+
+      if (existing.rows[0]?.id) {
+        contactId = existing.rows[0].id;
+        await pool.query(
+          `UPDATE contacts
+           SET name = CASE WHEN name = '' AND $3 <> '' THEN $3 ELSE name END,
+               last_contact_at = now()
+           WHERE id = $1 AND tenant_id = $2`,
+          [contactId, session.tenantId, parsed.data.name ?? ""],
+        );
+      } else {
+        const upsert = await pool.query<{ id: string }>(
+          `INSERT INTO contacts (tenant_id, phone, name, attendance_status)
+           VALUES ($1, $2, $3, 'manual')
+           ON CONFLICT (tenant_id, phone) DO UPDATE SET
+             name = CASE WHEN contacts.name = '' AND EXCLUDED.name <> '' THEN EXCLUDED.name ELSE contacts.name END,
+             last_contact_at = now()
+           RETURNING id`,
+          [session.tenantId, normalized, parsed.data.name ?? ""],
+        );
+        contactId = upsert.rows[0].id;
+      }
     }
 
     const existingConv = await pool.query<{ id: string }>(

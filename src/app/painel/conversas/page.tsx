@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Bot, RefreshCw, Send, UserCheck } from "lucide-react";
 
@@ -32,8 +32,22 @@ export default function ConversasPage() {
   const [syncing, setSyncing] = useState(false);
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const busyRef = useRef(false);
 
-  async function loadConversations(targetId?: string, forceSync: boolean = false) {
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
+  useEffect(() => {
+    busyRef.current = sending || syncing;
+  }, [sending, syncing]);
+
+  async function loadConversations(
+    targetId?: string,
+    forceSync: boolean = false,
+    silent: boolean = false,
+  ) {
     if (forceSync) setSyncing(true);
     try {
       const params = new URLSearchParams();
@@ -53,14 +67,20 @@ export default function ConversasPage() {
         setMessages(data.messages ?? []);
       }
     } finally {
-      setLoading(false);
-      setSyncing(false);
+      if (!silent) setLoading(false);
+      if (forceSync) setSyncing(false);
     }
   }
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     void loadConversations(params.get("id") ?? undefined);
+
+    const timer = setInterval(() => {
+      if (busyRef.current || document.visibilityState !== "visible") return;
+      void loadConversations(selectedIdRef.current ?? undefined, false, true);
+    }, 4000);
+    return () => clearInterval(timer);
   }, []);
 
   const selected = conversations.find((c) => c.id === selectedId) ?? null;
@@ -79,7 +99,7 @@ export default function ConversasPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const json = await res.json();
+      const json = (await res.json().catch(() => ({}))) as { message?: string };
       if (!res.ok) {
         setFeedback(json.message || "Não foi possível executar a ação.");
         return;
@@ -87,7 +107,9 @@ export default function ConversasPage() {
       if (action === "send_manual") {
         setManualText("");
       }
-      await loadConversations(selected.id);
+      await loadConversations(selected.id, false, true);
+    } catch {
+      setFeedback("Falha de conexão ao enviar mensagem pelo WhatsApp.");
     } finally {
       setSending(false);
     }

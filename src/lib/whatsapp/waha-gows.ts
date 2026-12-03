@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
 import {
   extractPhoneFromWahaJid,
+  extractWahaPayloadPhone,
+  getBrazilPhoneVariants,
+  normalizeWhatsAppPhone,
   type WhatsAppAdapter,
   type WhatsAppQrResult,
   type WhatsAppSessionState,
@@ -9,6 +12,27 @@ import {
   type WhatsAppSyncedContact,
   type WhatsAppSyncedMessage,
 } from "./adapter";
+
+export function extractMessageExternalId(json: unknown): string | null {
+  if (!json || typeof json !== "object") return null;
+  const obj = json as Record<string, unknown>;
+  if (typeof obj.id === "string" && obj.id.trim()) {
+    return obj.id.trim();
+  }
+  if (obj.id && typeof obj.id === "object") {
+    const serialized = (obj.id as { _serialized?: unknown; id?: unknown })._serialized ?? (obj.id as { id?: unknown }).id;
+    if (typeof serialized === "string" && serialized.trim()) {
+      return serialized.trim();
+    }
+  }
+  if (obj.key && typeof obj.key === "object") {
+    const keyId = (obj.key as { id?: unknown }).id;
+    if (typeof keyId === "string" && keyId.trim()) {
+      return keyId.trim();
+    }
+  }
+  return null;
+}
 
 function mapWahaStatus(rawStatus: string | undefined): WhatsAppSessionState {
   switch (String(rawStatus ?? "").toUpperCase()) {
@@ -89,7 +113,7 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
       sessionConfig.webhooks = [
         {
           url: this.webhookUrl,
-          events: ["message.any", "message.ack", "session.status"],
+          events: ["message.any", "message", "message.ack", "session.status"],
           hmac: { key: this.webhookSecret },
         },
       ];
@@ -106,10 +130,15 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
     });
 
     if (!createRes.ok && createRes.status !== 409 && createRes.status !== 422) {
-      throw new Error(`WAHA GOWS createSession falhou (${createRes.status})`);
+      const errBody = await createRes.text().catch(() => "");
+      throw new Error(`WAHA GOWS createSession falhou (${createRes.status}): ${errBody.slice(0, 200)}`);
     }
 
     if (createRes.status === 409 || createRes.status === 422) {
+      const conflictBody = await createRes.text().catch(() => "");
+      if (conflictBody.toLowerCase().includes("default")) {
+        throw new Error(`WAHA GOWS createSession rejeitou a sessão (${createRes.status}): ${conflictBody.slice(0, 200)}`);
+      }
       await this.fetchFn(`${this.baseUrl}/api/sessions/${encodeURIComponent(sessionName)}/start`, {
         method: "POST",
         headers: this.headers(),
@@ -226,18 +255,28 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
         if (rows.length === 0) continue;
 
         const chats: WhatsAppSyncedChat[] = [];
+        let lidLookups = 0;
         for (const row of rows) {
           const rawId =
             typeof row.id === "object" && row.id !== null
               ? String((row.id as { _serialized?: unknown })._serialized ?? "")
               : String(row.id ?? "");
-          const phone = extractPhoneFromWahaJid(rawId);
-          if (!phone) continue;
 
           const lm =
             row.lastMessage && typeof row.lastMessage === "object"
               ? (row.lastMessage as Record<string, unknown>)
               : null;
+
+          let phone = extractPhoneFromWahaJid(rawId);
+          if (!phone && lm) {
+            const extracted = extractWahaPayloadPhone(lm, Boolean(lm.fromMe));
+            phone = extracted.phone;
+          }
+          if (!phone && rawId.toLowerCase().endsWith("@lid") && lidLookups < 15) {
+            lidLookups += 1;
+            phone = await this.resolveLidToPhone(sessionName, rawId);
+          }
+          if (!phone) continue;
 
           const lastBody = lm?.body ? String(lm.body).trim() : null;
           const lastTs =
@@ -253,7 +292,7 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
             chatId: rawId || `${phone}@c.us`,
             lastMessageBody: lastBody || null,
             lastMessageFromMe: Boolean(lm?.fromMe),
-            lastMessageId: lm?.id ? String(lm.id) : null,
+            lastMessageId: extractMessageExternalId(lm),
             lastMessageTimestamp: lastTs,
           });
         }
@@ -298,23 +337,110 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
     }
   }
 
+  async resolveLidToPhone(sessionName: string, lidJid: string): Promise<string | null> {
+    if (!this.baseUrl || !this.apiKey || !lidJid) return null;
+    try {
+      const res = await this.fetchFn(
+        `${this.baseUrl}/api/${encodeURIComponent(sessionName)}/lids/${encodeURIComponent(lidJid)}`,
+        {
+          headers: { "X-Api-Key": this.apiKey, Accept: "application/json" },
+          signal: AbortSignal.timeout(4000),
+        },
+      );
+      if (!res.ok) return null;
+      const json = (await res.json()) as { pn?: unknown; phone?: unknown; jid?: unknown };
+      const rawCandidate =
+        (typeof json.pn === "string" && json.pn) ||
+        (typeof json.phone === "string" && json.phone) ||
+        (typeof json.jid === "string" && json.jid) ||
+        "";
+      const extracted = extractPhoneFromWahaJid(rawCandidate);
+      return extracted ? normalizeWhatsAppPhone(extracted) ?? extracted : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async resolveOutgoingChatId(sessionName: string, toPhone: string): Promise<string> {
+    const trimmed = toPhone.trim();
+    if (trimmed.includes("@")) {
+      return trimmed;
+    }
+
+    const normalized = normalizeWhatsAppPhone(trimmed) ?? trimmed.replace(/\D+/g, "");
+    const variants = getBrazilPhoneVariants(normalized);
+
+    if (this.baseUrl && this.apiKey) {
+      for (const candidate of variants) {
+        try {
+          const url = `${this.baseUrl}/api/contacts/check-exists?phone=${encodeURIComponent(candidate)}&session=${encodeURIComponent(sessionName)}`;
+          const res = await this.fetchFn(url, {
+            headers: { "X-Api-Key": this.apiKey, Accept: "application/json" },
+            signal: AbortSignal.timeout(4000),
+          });
+          if (!res.ok) continue;
+          const json = (await res.json()) as {
+            numberExists?: boolean;
+            chatId?: string | null;
+            pn?: string | null;
+          };
+          if (json.numberExists) {
+            if (typeof json.chatId === "string" && json.chatId.trim()) {
+              return json.chatId.trim();
+            }
+            if (typeof json.pn === "string" && json.pn.trim()) {
+              return json.pn.trim();
+            }
+            return `${candidate}@s.whatsapp.net`;
+          }
+        } catch {
+          // fall through to next variant or default format
+        }
+      }
+    }
+
+    return `${variants[0] ?? normalized}@c.us`;
+  }
+
   async sendText(
     sessionName: string,
     toPhone: string,
     text: string,
   ): Promise<{ externalId: string | null }> {
-    const digits = toPhone.replace(/\D+/g, "");
-    const chatId = toPhone.includes("@") ? toPhone : `${digits}@c.us`;
-    const res = await this.fetchFn(`${this.baseUrl}/api/sendText`, {
+    const chatId = await this.resolveOutgoingChatId(sessionName, toPhone);
+    let res = await this.fetchFn(`${this.baseUrl}/api/sendText`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify({ session: sessionName, chatId, text }),
     });
+
     if (!res.ok) {
-      throw new Error(`WAHA GOWS sendText falhou (${res.status})`);
+      const errBody = await res.text().catch(() => "");
+      if (
+        chatId.endsWith("@c.us") &&
+        (res.status === 400 || res.status === 404 || res.status === 422 || res.status === 500)
+      ) {
+        const altChatId = chatId.replace(/@c\.us$/, "@s.whatsapp.net");
+        const retryRes = await this.fetchFn(`${this.baseUrl}/api/sendText`, {
+          method: "POST",
+          headers: this.headers(),
+          body: JSON.stringify({ session: sessionName, chatId: altChatId, text }),
+        });
+        if (retryRes.ok) {
+          const retryJson = await retryRes.json().catch(() => ({}));
+          return { externalId: extractMessageExternalId(retryJson) };
+        }
+        const retryErr = await retryRes.text().catch(() => "");
+        throw new Error(
+          `WAHA GOWS sendText falhou (${retryRes.status}): ${(retryErr || errBody).slice(0, 300)}`,
+        );
+      }
+
+      throw new Error(`WAHA GOWS sendText falhou (${res.status}): ${errBody.slice(0, 300)}`);
     }
-    const json = (await res.json().catch(() => ({}))) as { id?: string };
-    return { externalId: json.id ?? null };
+
+    const json = await res.json().catch(() => ({}));
+    return { externalId: extractMessageExternalId(json) };
   }
 
   async disconnectSession(sessionName: string): Promise<void> {
@@ -330,7 +456,7 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
       .createHmac("sha512", this.webhookSecret)
       .update(rawBody)
       .digest("hex");
-    const received = signatureHeader.trim().toLowerCase();
+    const received = signatureHeader.trim().toLowerCase().replace(/^sha512=/, "");
     const expectedBuf = Buffer.from(expected, "utf8");
     const receivedBuf = Buffer.from(received, "utf8");
     if (expectedBuf.length !== receivedBuf.length) return false;

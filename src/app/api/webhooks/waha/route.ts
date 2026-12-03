@@ -4,21 +4,44 @@ import { getPool } from "@/lib/db";
 import { callKairosIntelligence } from "@/lib/intelligence/client";
 import { evaluateTenantAccess, type TenantLifecycleStatus } from "@/lib/lifecycle";
 import { checkTenantAiQuota } from "@/lib/usage/guard";
-import { extractPhoneFromWahaJid } from "@/lib/whatsapp/adapter";
-import { WahaGowsAdapter } from "@/lib/whatsapp/waha-gows";
+import {
+  extractWahaPayloadPhone,
+  getBrazilPhoneVariants,
+  type WhatsAppSessionState,
+} from "@/lib/whatsapp/adapter";
+import { extractMessageExternalId, WahaGowsAdapter } from "@/lib/whatsapp/waha-gows";
 
 export const dynamic = "force-dynamic";
+
+let loggedInternalNoHmac = false;
 
 interface WahaWebhookBody {
   event?: string;
   session?: string;
-  payload?: {
-    id?: string;
+  payload?: Record<string, unknown> & {
+    id?: unknown;
     from?: string;
+    to?: string;
     fromMe?: boolean;
     body?: string;
+    status?: string;
     _data?: { notifyName?: string };
   };
+}
+
+function mapWebhookSessionStatus(rawStatus: unknown): WhatsAppSessionState {
+  switch (String(rawStatus ?? "").toUpperCase()) {
+    case "WORKING":
+      return "connected";
+    case "SCAN_QR_CODE":
+      return "scan_qr";
+    case "STARTING":
+      return "starting";
+    case "FAILED":
+      return "error";
+    default:
+      return "disconnected";
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -30,9 +53,25 @@ export async function POST(req: NextRequest) {
   }
 
   const adapter = new WahaGowsAdapter();
-  const sig = req.headers.get("x-webhook-hmac");
-  if (!adapter.verifyWebhookSignature(rawBody, sig)) {
-    return NextResponse.json({ error: "invalid_webhook_hmac" }, { status: 401 });
+  const sig = req.headers.get("x-webhook-hmac") ?? req.headers.get("x-webhook-hmac-sha512");
+  const isExternalRequest = Boolean(
+    req.headers.get("x-forwarded-for") ||
+      req.headers.get("x-forwarded-host") ||
+      req.headers.get("x-real-ip") ||
+      req.headers.get("forwarded"),
+  );
+
+  if (sig) {
+    if (!adapter.verifyWebhookSignature(rawBody, sig)) {
+      console.warn("[webhooks/waha] invalid_webhook_hmac", { isExternalRequest });
+      return NextResponse.json({ error: "invalid_webhook_hmac" }, { status: 401 });
+    }
+  } else if (isExternalRequest) {
+    console.warn("[webhooks/waha] missing_webhook_hmac from external proxy");
+    return NextResponse.json({ error: "missing_webhook_hmac" }, { status: 401 });
+  } else if (!loggedInternalNoHmac) {
+    loggedInternalNoHmac = true;
+    console.warn("[webhooks/waha] internal webhook received without HMAC header");
   }
 
   let body: WahaWebhookBody;
@@ -82,27 +121,77 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ignored: "unknown_session" });
   }
 
-  if (body.event !== "message.any" || !body.payload || body.payload.fromMe) {
-    return NextResponse.json({ ok: true, ignored: body.event ?? "non_inbound" });
+  if (body.event === "session.status" && body.payload?.status) {
+    const mappedStatus = mapWebhookSessionStatus(body.payload.status);
+    await pool.query(
+      `UPDATE whatsapp_sessions
+       SET status = $2,
+           connected_at = CASE WHEN $2 = 'connected' AND connected_at IS NULL THEN now() ELSE connected_at END,
+           updated_at = now()
+       WHERE tenant_id = $1`,
+      [ctx.tenant_id, mappedStatus],
+    );
+    return NextResponse.json({ ok: true, event: "session.status", status: mappedStatus });
   }
 
-  const senderPhone = extractPhoneFromWahaJid(body.payload.from);
-  const messageText = (body.payload.body ?? "").trim();
-  if (!senderPhone || !messageText) {
+  if ((body.event !== "message.any" && body.event !== "message") || !body.payload) {
+    return NextResponse.json({ ok: true, ignored: body.event ?? "non_message" });
+  }
+
+  const fromMe = Boolean(body.payload.fromMe);
+  const extracted = extractWahaPayloadPhone(body.payload, fromMe);
+  let resolvedPhone = extracted.phone;
+  if (!resolvedPhone && extracted.lid) {
+    resolvedPhone = await adapter.resolveLidToPhone(sessionName, extracted.lid);
+  }
+  const messageText = extracted.text.trim();
+
+  if (!resolvedPhone || !messageText) {
+    console.info("[webhooks/waha] ignored message", {
+      sessionName,
+      event: body.event,
+      fromMe,
+      hasPhone: Boolean(resolvedPhone),
+      hasLid: Boolean(extracted.lid),
+      hasText: Boolean(messageText),
+    });
     return NextResponse.json({ ok: true, ignored: "empty_or_non_direct_message" });
   }
 
   // Persiste contato, conversa e mensagem mesmo se o trial venceu (regra: nunca apagar dados).
-  const contactRes = await pool.query<{ id: string }>(
-    `INSERT INTO contacts (tenant_id, phone, name)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (tenant_id, phone) DO UPDATE SET
-       name = CASE WHEN contacts.name = '' THEN EXCLUDED.name ELSE contacts.name END,
-       last_contact_at = now()
-     RETURNING id`,
-    [ctx.tenant_id, senderPhone, body.payload._data?.notifyName ?? ""],
+  const variants = getBrazilPhoneVariants(resolvedPhone);
+  const existingContact = await pool.query<{ id: string; phone: string }>(
+    `SELECT id, phone
+     FROM contacts
+     WHERE tenant_id = $1 AND phone = ANY($2::text[])
+     LIMIT 1`,
+    [ctx.tenant_id, variants.length > 0 ? variants : [resolvedPhone]],
   );
-  const contactId = contactRes.rows[0].id;
+
+  let contactId = existingContact.rows[0]?.id;
+  let canonicalPhone = existingContact.rows[0]?.phone ?? resolvedPhone;
+
+  if (contactId) {
+    await pool.query(
+      `UPDATE contacts
+       SET name = CASE WHEN name = '' AND $3 <> '' THEN $3 ELSE name END,
+           last_contact_at = now()
+       WHERE id = $1 AND tenant_id = $2`,
+      [contactId, ctx.tenant_id, extracted.displayName],
+    );
+  } else {
+    const contactRes = await pool.query<{ id: string; phone: string }>(
+      `INSERT INTO contacts (tenant_id, phone, name)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (tenant_id, phone) DO UPDATE SET
+         name = CASE WHEN contacts.name = '' THEN EXCLUDED.name ELSE contacts.name END,
+         last_contact_at = now()
+       RETURNING id, phone`,
+      [ctx.tenant_id, resolvedPhone, extracted.displayName],
+    );
+    contactId = contactRes.rows[0].id;
+    canonicalPhone = contactRes.rows[0].phone;
+  }
 
   const existingConv = await pool.query<{ id: string; mode: "ai" | "human" }>(
     `SELECT id, mode FROM conversations
@@ -116,28 +205,35 @@ export async function POST(req: NextRequest) {
   if (!conversationId) {
     const newConv = await pool.query<{ id: string }>(
       `INSERT INTO conversations (tenant_id, contact_id, mode, status, unread_count)
-       VALUES ($1, $2, 'ai', 'open', 1)
+       VALUES ($1, $2, 'ai', 'open', $3)
        RETURNING id`,
-      [ctx.tenant_id, contactId],
+      [ctx.tenant_id, contactId, fromMe ? 0 : 1],
     );
     conversationId = newConv.rows[0].id;
   } else {
     await pool.query(
-      "UPDATE conversations SET last_message_at = now(), unread_count = unread_count + 1 WHERE id = $1 AND tenant_id = $2",
-      [conversationId, ctx.tenant_id],
+      `UPDATE conversations
+       SET last_message_at = now(),
+           unread_count = CASE WHEN $3 THEN unread_count ELSE unread_count + 1 END
+       WHERE id = $1 AND tenant_id = $2`,
+      [conversationId, ctx.tenant_id, fromMe],
     );
   }
 
-  const externalId = body.payload.id ?? null;
+  const externalId = extractMessageExternalId(body.payload);
   const msgInsert = await pool.query<{ id: string }>(
     `INSERT INTO messages (tenant_id, conversation_id, sender_type, body, external_id)
-     VALUES ($1, $2, 'customer', $3, $4)
+     VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT DO NOTHING
      RETURNING id`,
-    [ctx.tenant_id, conversationId, messageText, externalId],
+    [ctx.tenant_id, conversationId, fromMe ? "human" : "customer", messageText, externalId],
   );
   if (msgInsert.rows.length === 0) {
     return NextResponse.json({ ok: true, duplicate: true });
+  }
+
+  if (fromMe) {
+    return NextResponse.json({ ok: true, saved: "outbound_echo", ai_executed: false });
   }
 
   // Gate 1: Ciclo de vida (bloqueia automaticamente após 10 dias sem contratação).
@@ -238,44 +334,64 @@ export async function POST(req: NextRequest) {
     }));
 
   // Chama KAIROS Intelligence / MiniMax com papel restrito de atendente final (`customer_attendant`).
-  const aiResult = await callKairosIntelligence({
-    tenantId: ctx.tenant_id,
-    role: "customer_attendant",
-    channel: "whatsapp",
-    senderPhone,
-    message: messageText,
-    context: {
-      companyName: cfg?.company_name ?? "",
-      servicesSummary: cfg?.services_summary ?? "",
-      businessHours: cfg?.business_hours ?? {},
-      handoffRules: cfg?.handoff_rules ?? {},
-      commercialInfo: cfg?.commercial_info ?? "",
-      faq: cfg?.faq ?? [],
-      toneOfVoice: cfg?.tone_of_voice ?? "cordial e objetivo",
-      greetingMessage: cfg?.greeting_message ?? "",
-      memories: memRes.rows,
-      recentHistory,
-    },
-  });
+  try {
+    const aiResult = await callKairosIntelligence({
+      tenantId: ctx.tenant_id,
+      role: "customer_attendant",
+      channel: "whatsapp",
+      senderPhone: canonicalPhone,
+      message: messageText,
+      context: {
+        companyName: cfg?.company_name ?? "",
+        servicesSummary: cfg?.services_summary ?? "",
+        businessHours: cfg?.business_hours ?? {},
+        handoffRules: cfg?.handoff_rules ?? {},
+        commercialInfo: cfg?.commercial_info ?? "",
+        faq: cfg?.faq ?? [],
+        toneOfVoice: cfg?.tone_of_voice ?? "cordial e objetivo",
+        greetingMessage: cfg?.greeting_message ?? "",
+        memories: memRes.rows,
+        recentHistory,
+      },
+    });
 
-  const sent = await adapter.sendText(sessionName, senderPhone, aiResult.reply);
+    const sent = await adapter.sendText(sessionName, canonicalPhone, aiResult.reply);
 
-  await pool.query(
-    `INSERT INTO messages (tenant_id, conversation_id, sender_type, body, external_id)
-     VALUES ($1, $2, 'ai', $3, $4)`,
-    [ctx.tenant_id, conversationId, aiResult.reply, sent.externalId],
-  );
-  await pool.query(
-    `INSERT INTO ai_usage_ledger (tenant_id, source, model, prompt_tokens, completion_tokens, tool_calls)
-     VALUES ($1, 'whatsapp_agent', $2, $3, $4, $5)`,
-    [
-      ctx.tenant_id,
-      aiResult.model ?? "kairos-intelligence",
-      aiResult.promptTokens ?? 0,
-      aiResult.completionTokens ?? 0,
-      aiResult.toolCalls ?? 0,
-    ],
-  );
+    await pool.query(
+      `INSERT INTO messages (tenant_id, conversation_id, sender_type, body, external_id)
+       VALUES ($1, $2, 'ai', $3, $4)`,
+      [ctx.tenant_id, conversationId, aiResult.reply, sent.externalId],
+    );
+    await pool.query(
+      `INSERT INTO ai_usage_ledger (tenant_id, source, model, prompt_tokens, completion_tokens, tool_calls)
+       VALUES ($1, 'whatsapp_agent', $2, $3, $4, $5)`,
+      [
+        ctx.tenant_id,
+        aiResult.model ?? "kairos-intelligence",
+        aiResult.promptTokens ?? 0,
+        aiResult.completionTokens ?? 0,
+        aiResult.toolCalls ?? 0,
+      ],
+    );
 
-  return NextResponse.json({ ok: true, ai_executed: true });
+    return NextResponse.json({ ok: true, ai_executed: true });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Erro ao processar resposta IA / envio WAHA";
+    console.error("[webhooks/waha] erro IA/envio:", err);
+    try {
+      await pool.query(
+        `INSERT INTO integration_logs (tenant_id, provider, level, message)
+         VALUES ($1, 'waha_gows', 'error', $2)`,
+        [ctx.tenant_id, msg.slice(0, 500)],
+      );
+    } catch {
+      // ignore secondary logging failure
+    }
+    return NextResponse.json({
+      ok: true,
+      inbound_saved: true,
+      ai_executed: false,
+      error: "ai_or_send_failed",
+    });
+  }
 }
