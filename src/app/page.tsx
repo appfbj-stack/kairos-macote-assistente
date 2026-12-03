@@ -1,165 +1,155 @@
 import Link from "next/link";
 import {
   ArrowRight,
+  Bot,
   CheckCircle2,
   Clock,
   MessageSquareText,
+  QrCode,
   ShieldCheck,
   Smartphone,
   Sparkles,
   UserCheck,
+  XCircle,
   Zap,
 } from "lucide-react";
 import { DEFAULT_PLANS_CATALOG } from "@/lib/plans-catalog";
 import { SimulatorWidget } from "@/components/landing/SimulatorWidget";
+import { SegmentShowcase } from "@/components/landing/SegmentShowcase";
+
+const MARQUEE_SEGMENTS = [
+  "Clínicas e Consultórios",
+  "Estética e Beleza",
+  "Oficinas Mecânicas",
+  "Escritórios e Serviços",
+  "Imobiliárias",
+  "Comércio Local",
+  "Salões e Barbearias",
+  "Lojas e Delivery",
+];
 
 const BENEFITS = [
   {
     icon: Clock,
-    title: "Resposta em segundos, 24h por dia",
+    title: "Resposta imediata 24h por dia",
     description:
-      "Seu cliente não fica esperando no vácuo fora do horário comercial ou no meio da correria do dia.",
+      "Mesmo fora do horário comercial, fins de semana ou na hora do pico, nenhum cliente fica sem resposta.",
+    featured: true,
   },
   {
-    icon: Sparkles,
-    title: "Sem CRM complicado para aprender",
+    icon: Bot,
+    title: "Configurado conversando, sem CRM difícil",
     description:
-      "Esqueça dezenas de menus e telas difíceis. Você configura quase tudo apenas conversando com o KAIROS.",
+      "Nada de dezenas de menus. Você responde 5 perguntas ao mascote KAIROS e ajusta qualquer detalhe falando com ele.",
+    featured: true,
   },
   {
     icon: UserCheck,
-    title: "Filtra e encaminha oportunidades reais",
+    title: "Encaminha o cliente pronto para você",
     description:
-      "O assistente tira dúvidas frequentes, coleta o que o cliente precisa e passa pronto para você fechar.",
+      "O KAIROS coleta o nome, serviço desejado e urgência antes de sinalizar o contato como pendente para você fechar.",
   },
   {
     icon: Smartphone,
-    title: "Feito para acompanhar pelo celular",
+    title: "Painel leve pensado para celular",
     description:
-      "Painel leve e direto no navegador com apenas 4 telas essenciais: Início, Conversas, Contatos e Meu Assistente.",
+      "Apenas 4 abas essenciais: Início, Conversas, Contatos e Meu Assistente. Direto ao ponto na palma da mão.",
   },
   {
     icon: MessageSquareText,
-    title: "Você assume a conversa com 1 toque",
+    title: "Assuma o atendimento com 1 toque",
     description:
-      "Quer falar pessoalmente com um cliente? Assuma manualmente quando quiser e devolva ao KAIROS depois.",
+      "Quer assumir a conversa pessoalmente? Pause a IA em um clique, fale com o cliente e devolva ao KAIROS quando quiser.",
   },
   {
     icon: ShieldCheck,
     title: "10 dias grátis sem cartão antecipado",
     description:
-      "Teste no seu próprio WhatsApp com calma. Você só assina se gostar do atendimento funcionando.",
-  },
-];
-
-const SEGMENT_EXAMPLES = [
-  {
-    segment: "Clínicas e Consultórios",
-    question: "“Tem horário essa semana e aceita convênio?”",
-    answer:
-      "Informa especialidades, horários de atendimento, valores particulares ou convênios e já encaminha o paciente pronto para confirmação.",
-  },
-  {
-    segment: "Estética e Beleza",
-    question: "“Quanto custa limpeza de pele ou pacote de depilação?”",
-    answer:
-      "Apresenta os procedimentos, tira dúvidas de preparo, oferece avaliação e envia os interessados direto para sua agenda.",
-  },
-  {
-    segment: "Oficinas e Auto Centers",
-    question: "“Quanto fica a revisão e troca de óleo do meu carro?”",
-    answer:
-      "Pede modelo, ano e serviço desejado antes de passar para o mecânico ou consultor, economizando tempo no balcão.",
-  },
-  {
-    segment: "Serviços e Escritórios",
-    question: "“Como funciona o orçamento e qual o prazo?”",
-    answer:
-      "Explica como a empresa trabalha, coleta escopo inicial e cidade do cliente e encaminha apenas demandas qualificadas.",
-  },
-  {
-    segment: "Comércio Local",
-    question: "“Vocês entregam no meu bairro e aceitam Pix?”",
-    answer:
-      "Responde regras de entrega, formas de pagamento, endereço da loja e envia links de catálogo automaticamente.",
+      "Teste no WhatsApp da sua empresa com total transparência. Só contrate mensalmente via Pix ou Cartão se fizer sentido.",
   },
 ];
 
 const STEPS = [
   {
-    step: "1",
-    title: "Crie sua conta grátis",
+    step: "01",
+    title: "Crie sua conta gratuita",
     description:
-      "Leva menos de 1 minuto. Sem pedir cartão de crédito ou Pix antecipado para liberar os 10 dias de teste.",
+      "Cadastro em 1 minuto, liberando 10 dias completos de teste sem pedir cartão de crédito ou Pix adiantado.",
     image: "/mascot/kairos-boas-vindas.webp",
   },
   {
-    step: "2",
+    step: "02",
     title: "Converse com o KAIROS",
     description:
-      "Ele faz 5 perguntas simples sobre sua empresa, serviços, horários e quando encaminhar para você.",
+      "Ele faz 5 perguntas simples sobre sua empresa, serviços, horários e regras de encaminhamento.",
     image: "/mascot/kairos-configurando.webp",
   },
   {
-    step: "3",
-    title: "Conecte o WhatsApp pelo QR Code",
+    step: "03",
+    title: "Leia o QR Code do WhatsApp",
     description:
-      "Aponte a câmera no painel e pronto: seus clientes já começam a receber primeiros atendimentos organizados.",
+      "Conecte seu número no próprio painel e acompanhe seus primeiros atendimentos acontecendo no automático.",
     image: "/mascot/kairos-comemorando.webp",
   },
 ];
 
 const FAQS = [
   {
-    q: "Preciso entender de tecnologia ou configurar fluxos complexos?",
-    a: "Não. Assim que você cria sua conta, o próprio KAIROS inicia uma conversa simples fazendo 5 perguntas sobre seu negócio e transforma suas respostas em atendimento pronto.",
+    q: "Preciso saber mexer em sistemas complexos ou automações?",
+    a: "Não. Assim que você cria sua conta, o próprio mascote KAIROS inicia um bate-papo guiado com 5 perguntas simples sobre a sua empresa e deixa tudo configurado.",
   },
   {
-    q: "Os 10 dias grátis exigem cartão de crédito ou Pix?",
-    a: "Não. Você testa por 10 dias completos sem cadastrar meio de pagamento. Ao final do teste, se decidir continuar, ativa sua assinatura mensal via Pix Automático ou Cartão pela Cakto.",
+    q: "Os 10 dias grátis pedem cartão de crédito ou Pix?",
+    a: "Não pedem. Você entra, configura com o KAIROS e testa conectado no seu WhatsApp por 10 dias. Só escolhe Pix Automático ou Cartão se decidir continuar.",
   },
   {
-    q: "Posso assumir o WhatsApp manualmente quando quiser?",
-    a: "Sim. Na aba Conversas você acompanha tudo em tempo real, pode clicar em Assumir atendimento para conversar direto com o cliente e depois devolver para a inteligência artificial.",
+    q: "Posso assumir uma conversa manualmente a qualquer momento?",
+    a: "Sim. Na aba Conversas você acompanha todas as mensagens, clica em Assumir atendimento para responder pessoalmente e devolve ao KAIROS com um toque.",
   },
   {
-    q: "O KAIROS substitui minha equipe ou meu atendimento pessoal?",
-    a: "Ele cuida dos primeiros atendimentos, responde dúvidas repetitivas e coleta as informações iniciais para que você e sua equipe foquem no fechamento e no serviço.",
+    q: "Como mudo um preço, serviço ou horário depois de pronto?",
+    a: "É só abrir a aba Meu Assistente e mandar uma mensagem normal para o KAIROS, como 'Mudar horário de sábado para 08h às 13h'.",
   },
   {
     q: "Posso cancelar a assinatura quando quiser?",
-    a: "Sim, o plano é mensal e sem fidelidade. Você acompanha tudo na área Conta e Plano dentro do próprio painel.",
+    a: "Sim. Os planos são mensais e sem fidelidade. Você acompanha tudo direto na área Conta, WhatsApp e Plano.",
   },
 ];
 
 export default function LandingPage() {
   return (
-    <div className="min-h-screen bg-[#040d1e] text-slate-100 kairos-grid-bg">
-      {/* Navbar */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-[#040d1e]/90 backdrop-blur-md">
+    <div className="min-h-screen bg-[#030916] text-slate-100 kairos-hero-mesh pb-20 sm:pb-0">
+      {/* Header fixo translúcido */}
+      <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-[#030916]/85 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
-          <Link href="/" className="flex items-center gap-3">
-            <img
-              src="/mascot/kairos-avatar.webp"
-              alt="KAIROS Assistente"
-              className="h-10 w-10 rounded-xl object-cover border border-[#2bff4d]/50"
-            />
+          <Link href="/" className="flex items-center gap-3 group">
+            <div className="relative">
+              <div className="absolute -inset-1 rounded-xl bg-[#2bff4d]/30 blur opacity-60 group-hover:opacity-100 transition" />
+              <img
+                src="/mascot/kairos-avatar.webp"
+                alt="KAIROS Assistente"
+                className="relative h-10 w-10 rounded-xl object-cover border border-[#2bff4d]/60"
+              />
+            </div>
             <div>
               <span className="block text-base font-extrabold tracking-tight text-white">
                 KAIROS <span className="text-[#2bff4d]">Assistente</span>
               </span>
               <span className="hidden sm:block text-[11px] text-slate-400">
-                Atendimento inteligente no WhatsApp
+                Primeiro atendimento inteligente no WhatsApp
               </span>
             </div>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm text-slate-300">
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300">
             <a href="#como-funciona" className="hover:text-white transition">
               Como funciona
             </a>
             <a href="#simulador" className="hover:text-white transition">
               Simulador
+            </a>
+            <a href="#segmentos" className="hover:text-white transition">
+              Segmentos
             </a>
             <a href="#planos" className="hover:text-white transition">
               Planos
@@ -172,95 +162,113 @@ export default function LandingPage() {
           <div className="flex items-center gap-2.5">
             <Link
               href="/entrar"
-              className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-200 hover:border-slate-500 hover:text-white transition"
+              className="rounded-xl border border-slate-700/80 bg-[#081630]/80 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-200 hover:border-cyan-400/60 hover:text-white transition"
             >
               Entrar
             </Link>
             <Link
               href="/cadastro"
-              className="rounded-xl bg-[#2bff4d] px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold text-[#040d1e] hover:bg-[#5cff76] transition shadow-lg"
+              className="rounded-xl bg-[#2bff4d] px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-extrabold text-[#030916] hover:bg-[#5cff76] transition shadow-lg kairos-glow-green"
             >
-              10 dias grátis
+              Começar grátis
             </Link>
           </div>
         </div>
       </header>
 
       <main>
-        {/* 1. Hero principal com o mascote */}
-        <section className="mx-auto max-w-6xl px-4 pt-10 pb-16 sm:px-6 lg:pt-16 lg:pb-24">
+        {/* 1. Hero principal cinemático com o mascote oficial */}
+        <section className="relative overflow-hidden mx-auto max-w-6xl px-4 pt-10 pb-14 sm:px-6 lg:pt-16 lg:pb-20">
           <div className="grid gap-10 lg:grid-cols-12 items-center">
             <div className="lg:col-span-6 space-y-6">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#2bff4d]/35 bg-[#2bff4d]/10 px-3.5 py-1.5 text-xs font-semibold text-[#2bff4d]">
-                <Zap className="h-3.5 w-3.5" />
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#2bff4d]/40 bg-[#2bff4d]/10 px-4 py-1.5 text-xs font-bold text-[#2bff4d] shadow-sm">
+                <Zap className="h-3.5 w-3.5 shrink-0" />
                 Você cuida da sua empresa. O KAIROS cuida dos primeiros atendimentos.
               </div>
 
-              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.12]">
+              <h1 className="text-4xl sm:text-5xl lg:text-[3.35rem] font-extrabold tracking-tight text-white leading-[1.08]">
                 Seu WhatsApp atendendo seus clientes de forma{" "}
-                <span className="text-[#2bff4d]">inteligente.</span>
+                <span className="bg-gradient-to-r from-[#2bff4d] via-emerald-300 to-cyan-400 bg-clip-text text-transparent">
+                  inteligente.
+                </span>
               </h1>
 
               <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-xl">
                 Receba contatos, responda dúvidas e encaminhe oportunidades enquanto você cuida do
-                seu negócio. Tudo configurado conversando com o próprio KAIROS, sem sistemas
-                complicados.
+                seu negócio. Configure tudo conversando com o próprio KAIROS — sem sistemas difíceis.
               </p>
 
-              <div className="flex flex-col sm:flex-row gap-3 pt-1">
+              <div className="flex flex-col sm:flex-row gap-3.5 pt-1">
                 <Link
                   href="/cadastro"
-                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2bff4d] px-6 py-4 text-base font-extrabold text-[#040d1e] hover:bg-[#5cff76] transition kairos-glow-green"
+                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2bff4d] px-7 py-4 text-base font-extrabold text-[#030916] hover:bg-[#5cff76] hover:-translate-y-0.5 transition kairos-glow-green"
                 >
                   Começar 10 dias grátis
                   <ArrowRight className="h-5 w-5" />
                 </Link>
                 <a
                   href="#simulador"
-                  className="inline-flex items-center justify-center gap-2 rounded-2xl border border-slate-700 bg-[#081833]/80 px-6 py-4 text-base font-semibold text-white hover:border-cyan-400/60 transition"
+                  className="inline-flex items-center justify-center gap-2 rounded-2xl border border-slate-700 bg-[#081630]/90 px-6 py-4 text-base font-semibold text-white hover:border-cyan-400/60 hover:-translate-y-0.5 transition"
                 >
                   Testar simulador ao vivo
                 </a>
               </div>
 
-              <div className="flex flex-wrap gap-x-6 gap-y-2 pt-2 text-xs sm:text-sm text-slate-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4 text-[#2bff4d]" /> Sem cartão no teste
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4 text-[#2bff4d]" /> QR Code direto no painel
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4 text-[#2bff4d]" /> Assuma manual quando quiser
-                </span>
+              <div className="grid grid-cols-3 gap-3 pt-3 border-t border-slate-800/80 max-w-lg">
+                <div>
+                  <p className="text-lg sm:text-xl font-extrabold text-white">10 dias</p>
+                  <p className="text-[11px] text-slate-400">grátis sem cartão</p>
+                </div>
+                <div>
+                  <p className="text-lg sm:text-xl font-extrabold text-[#2bff4d]">5 perguntas</p>
+                  <p className="text-[11px] text-slate-400">para configurar</p>
+                </div>
+                <div>
+                  <p className="text-lg sm:text-xl font-extrabold text-cyan-300">QR Code</p>
+                  <p className="text-[11px] text-slate-400">direto no painel</p>
+                </div>
               </div>
             </div>
 
-            <div className="lg:col-span-6">
-              <div className="relative overflow-hidden rounded-3xl border border-cyan-400/25 bg-[#081833] shadow-2xl kairos-glow-cyan">
+            <div className="lg:col-span-6 relative">
+              {/* Halo luminoso */}
+              <div className="absolute -inset-4 rounded-[2.5rem] bg-gradient-to-tr from-[#2bff4d]/25 via-cyan-500/20 to-transparent blur-2xl kairos-animate-ring pointer-events-none" />
+
+              <div className="relative overflow-hidden rounded-[2rem] border border-cyan-400/35 bg-[#06142c] shadow-2xl kairos-glow-cyan">
                 <img
                   src="/mascot/kairos-landing.webp"
-                  alt="Mascote KAIROS Assistente em ambiente tecnológico"
+                  alt="Mascote KAIROS Assistente em palco tecnológico"
                   className="w-full h-auto object-cover"
                 />
-                <div className="absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-4 rounded-2xl border border-slate-700/80 bg-[#040d1e]/90 backdrop-blur-md px-4 py-3 flex items-center justify-between gap-3">
+
+                {/* Card flutuante superior */}
+                <div className="hidden sm:flex absolute top-4 left-4 items-center gap-2.5 rounded-2xl border border-[#2bff4d]/35 bg-[#030916]/88 backdrop-blur-md px-3.5 py-2.5 shadow-xl kairos-animate-float">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#2bff4d] animate-pulse" />
+                  <div className="text-xs">
+                    <p className="font-bold text-white">WhatsApp atendido na hora</p>
+                    <p className="text-[10px] text-slate-300">24h por dia · 7 dias por semana</p>
+                  </div>
+                </div>
+
+                {/* Card flutuante inferior */}
+                <div className="absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-4 sm:right-4 rounded-2xl border border-slate-700/80 bg-[#030916]/90 backdrop-blur-md px-4 py-3 flex items-center justify-between gap-3 kairos-animate-float-delayed">
                   <div className="flex items-center gap-3">
                     <img
                       src="/mascot/kairos-avatar.webp"
                       alt="KAIROS"
-                      className="h-10 w-10 rounded-xl object-cover border border-[#2bff4d]/50"
+                      className="h-10 w-10 rounded-xl object-cover border border-[#2bff4d]/60 shrink-0"
                     />
                     <div>
                       <p className="text-xs sm:text-sm font-bold text-white">
                         “Olá! Eu sou o KAIROS.”
                       </p>
                       <p className="text-[11px] text-slate-300">
-                        Me conte sobre sua empresa e eu preparo seu atendimento.
+                        Me conte o que sua empresa faz e eu preparo seu atendimento.
                       </p>
                     </div>
                   </div>
-                  <span className="hidden sm:inline-flex rounded-full bg-[#2bff4d]/15 border border-[#2bff4d]/40 px-2.5 py-1 text-[11px] font-semibold text-[#2bff4d]">
-                    Pronto em minutos
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-[#2bff4d]/15 border border-[#2bff4d]/40 px-3 py-1 text-[11px] font-bold text-[#2bff4d] shrink-0">
+                    <QrCode className="h-3 w-3" /> Pronto em 3 min
                   </span>
                 </div>
               </div>
@@ -268,70 +276,116 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 2. Apresentação do produto */}
-        <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <div className="grid gap-8 lg:grid-cols-12 items-center rounded-3xl border border-slate-800 bg-[#081833]/70 p-6 sm:p-10">
-            <div className="lg:col-span-4 flex justify-center">
-              <img
-                src="/mascot/kairos-explicando.webp"
-                alt="Mascote KAIROS explicando o funcionamento simples"
-                className="w-60 sm:w-72 rounded-2xl border border-[#2bff4d]/25 shadow-xl"
-              />
+        {/* Faixa contínua de segmentos */}
+        <div className="border-y border-slate-800/80 bg-[#051024]/90 py-3.5 overflow-hidden">
+          <div className="kairos-marquee-track gap-8 text-xs sm:text-sm font-semibold text-slate-300">
+            {[...MARQUEE_SEGMENTS, ...MARQUEE_SEGMENTS].map((seg, idx) => (
+              <span key={idx} className="inline-flex items-center gap-2.5 whitespace-nowrap px-4">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#2bff4d]" />
+                {seg}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* 2. Apresentação do produto — Antes vs Depois */}
+        <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+          <div className="rounded-[2rem] kairos-glass-card p-6 sm:p-10 space-y-8">
+            <div className="grid gap-8 lg:grid-cols-12 items-center">
+              <div className="lg:col-span-4 flex justify-center">
+                <div className="relative">
+                  <div className="absolute -inset-2 rounded-3xl bg-[#2bff4d]/20 blur-xl" />
+                  <img
+                    src="/mascot/kairos-explicando.webp"
+                    alt="Mascote KAIROS explicando a simplicidade do produto"
+                    className="relative w-56 sm:w-68 rounded-2xl border border-[#2bff4d]/35 shadow-2xl"
+                  />
+                </div>
+              </div>
+              <div className="lg:col-span-8 space-y-4">
+                <span className="inline-block rounded-full bg-[#2bff4d]/10 border border-[#2bff4d]/30 px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-[#2bff4d]">
+                  Zero complexidade para o dono
+                </span>
+                <h2 className="text-2xl sm:text-4xl font-extrabold text-white leading-tight">
+                  Esqueça sistemas cheios de telas que ninguém tem tempo de aprender.
+                </h2>
+                <p className="text-slate-300 leading-relaxed">
+                  Quem toca uma pequena empresa não quer montar fluxogramas nem preencher dezenas de
+                  cadastros. Com o KAIROS Assistente, você apenas conversa com o KAIROS — ele entende
+                  suas regras, responde seus clientes no WhatsApp e entrega as oportunidades prontas.
+                </p>
+              </div>
             </div>
-            <div className="lg:col-span-8 space-y-4">
-              <p className="text-xs font-bold uppercase tracking-widest text-[#2bff4d]">
-                Feito para quem toca a empresa na prática
-              </p>
-              <h2 className="text-2xl sm:text-4xl font-bold text-white leading-tight">
-                Você não precisa virar especialista em CRM para atender bem no WhatsApp.
-              </h2>
-              <p className="text-slate-300 leading-relaxed">
-                O pequeno empresário já tem cliente, entrega, equipe e financeiro para resolver. O
-                KAIROS Assistente nasce enxuto: em vez de dezenas de menus, você conversa com o
-                próprio mascote KAIROS para definir serviços, horários, dúvidas frequentes e regras
-                de encaminhamento.
-              </p>
-              <div className="grid sm:grid-cols-2 gap-3 pt-2 text-sm">
-                <div className="rounded-xl border border-slate-800 bg-[#040d1e]/80 p-3.5">
-                  <span className="font-bold text-white block">Seu WhatsApp organizado</span>
-                  <span className="text-slate-400 text-xs">
-                    Veja quem chamou, qual o interesse e retome qualquer conversa em 1 toque.
-                  </span>
-                </div>
-                <div className="rounded-xl border border-slate-800 bg-[#040d1e]/80 p-3.5">
-                  <span className="font-bold text-white block">Controle total da sua regra</span>
-                  <span className="text-slate-400 text-xs">
-                    Altere preços, horários ou avisos falando com o KAIROS a qualquer hora.
-                  </span>
-                </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="rounded-2xl border border-rose-500/25 bg-rose-950/15 p-5 space-y-3">
+                <p className="text-xs font-bold uppercase tracking-wider text-rose-300">
+                  Sem o KAIROS
+                </p>
+                <ul className="space-y-2.5 text-sm text-slate-300">
+                  <li className="flex items-start gap-2">
+                    <XCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>Cliente manda mensagem e espera horas até alguém responder.</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <XCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>Você perde tempo respondendo sempre preço, endereço e horário.</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <XCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>Oportunidades esfriam fora do horário comercial ou no fim de semana.</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="rounded-2xl border border-[#2bff4d]/35 bg-[#2bff4d]/[0.06] p-5 space-y-3">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#2bff4d]">
+                  Com o KAIROS Assistente
+                </p>
+                <ul className="space-y-2.5 text-sm text-slate-200">
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-[#2bff4d] shrink-0 mt-0.5" />
+                    <span>Primeiro atendimento educado e rápido em segundos no WhatsApp.</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-[#2bff4d] shrink-0 mt-0.5" />
+                    <span>Você ajusta preços, horários e regras apenas conversando no painel.</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-[#2bff4d] shrink-0 mt-0.5" />
+                    <span>Contatos organizados com interesse e botão de assumir manual em 1 toque.</span>
+                  </li>
+                </ul>
               </div>
             </div>
           </div>
         </section>
 
-        {/* 3. Benefícios para pequenos negócios */}
+        {/* 3. Benefícios em Bento Grid */}
         <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <div className="text-center max-w-2xl mx-auto mb-10 space-y-3">
-            <p className="text-xs font-bold uppercase tracking-widest text-[#2bff4d]">
-              Benefícios reais no dia a dia
-            </p>
-            <h2 className="text-2xl sm:text-4xl font-bold text-white">
-              Menos mensagem acumulada, mais oportunidade encaminhada
+          <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
+            <span className="text-xs font-bold uppercase tracking-widest text-[#2bff4d]">
+              Resultados práticos no dia a dia
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
+              Tudo que você precisa para não perder cliente no WhatsApp
             </h2>
           </div>
 
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-5 md:grid-cols-6">
             {BENEFITS.map((item) => {
               const Icon = item.icon;
               return (
                 <div
                   key={item.title}
-                  className="rounded-2xl border border-slate-800 bg-[#081833]/75 p-6 space-y-3 hover:border-[#2bff4d]/40 transition"
+                  className={`rounded-3xl kairos-glass-card p-6 sm:p-7 space-y-3.5 hover:border-[#2bff4d]/45 transition ${
+                    item.featured ? "md:col-span-3" : "md:col-span-3 lg:col-span-3"
+                  }`}
                 >
-                  <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#2bff4d]/15 text-[#2bff4d]">
-                    <Icon className="h-5 w-5" />
+                  <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2bff4d]/15 border border-[#2bff4d]/30 text-[#2bff4d]">
+                    <Icon className="h-6 w-6" />
                   </div>
-                  <h3 className="text-lg font-bold text-white">{item.title}</h3>
+                  <h3 className="text-lg sm:text-xl font-bold text-white">{item.title}</h3>
                   <p className="text-sm text-slate-300 leading-relaxed">{item.description}</p>
                 </div>
               );
@@ -339,48 +393,36 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 4. Simulador interativo de atendimento */}
+        {/* 4. Simulador interativo ao vivo */}
         <section id="simulador" className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
           <SimulatorWidget />
         </section>
 
-        {/* 5. Exemplos de atendimento para diferentes segmentos */}
-        <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
+        {/* 5. Exemplos interativos para diferentes segmentos */}
+        <section id="segmentos" className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
           <div className="text-center max-w-2xl mx-auto mb-10 space-y-3">
-            <p className="text-xs font-bold uppercase tracking-widest text-cyan-400">
-              Adaptável ao seu negócio
-            </p>
-            <h2 className="text-2xl sm:text-4xl font-bold text-white">
-              Exemplos de como o KAIROS atua em cada segmento
+            <span className="text-xs font-bold uppercase tracking-widest text-cyan-400">
+              Adaptado ao seu negócio
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
+              Veja na prática como o KAIROS atende cada ramo
             </h2>
+            <p className="text-sm sm:text-base text-slate-300">
+              Selecione um segmento abaixo para ver o atendimento e o resumo entregue para você.
+            </p>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {SEGMENT_EXAMPLES.map((ex) => (
-              <div
-                key={ex.segment}
-                className="rounded-2xl border border-slate-800 bg-[#081833]/70 p-5 flex flex-col justify-between space-y-4"
-              >
-                <div className="space-y-2">
-                  <span className="inline-block rounded-full bg-cyan-500/15 px-3 py-1 text-xs font-bold text-cyan-300">
-                    {ex.segment}
-                  </span>
-                  <p className="text-sm font-semibold text-white italic">{ex.question}</p>
-                </div>
-                <p className="text-sm text-slate-300 leading-relaxed">{ex.answer}</p>
-              </div>
-            ))}
-          </div>
+          <SegmentShowcase />
         </section>
 
-        {/* 6. Como funciona */}
-        <section id="como-funciona" className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <div className="text-center max-w-2xl mx-auto mb-10 space-y-3">
-            <p className="text-xs font-bold uppercase tracking-widest text-[#2bff4d]">
-              Simples do começo ao fim
-            </p>
-            <h2 className="text-2xl sm:text-4xl font-bold text-white">
-              Coloque para funcionar em 3 passos
+        {/* 6. Como funciona em 3 passos */}
+        <section id="como-funciona" className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+          <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
+            <span className="text-xs font-bold uppercase tracking-widest text-[#2bff4d]">
+              Rápido de colocar no ar
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
+              Do cadastro ao primeiro atendimento em 3 passos
             </h2>
           </div>
 
@@ -388,15 +430,15 @@ export default function LandingPage() {
             {STEPS.map((st) => (
               <div
                 key={st.step}
-                className="rounded-3xl border border-slate-800 bg-[#081833]/80 p-6 flex flex-col items-center text-center space-y-4"
+                className="rounded-3xl kairos-glass-card p-6 sm:p-7 flex flex-col items-center text-center space-y-4 hover:border-cyan-400/45 transition"
               >
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#2bff4d] text-sm font-extrabold text-[#040d1e]">
-                  {st.step}
+                <span className="inline-flex h-9 px-3.5 items-center justify-center rounded-full bg-[#2bff4d] text-xs font-extrabold tracking-wider text-[#030916]">
+                  PASSO {st.step}
                 </span>
                 <img
                   src={st.image}
                   alt={st.title}
-                  className="h-44 w-44 rounded-2xl object-cover border border-slate-700/80"
+                  className="h-44 w-44 rounded-2xl object-cover border border-slate-700/80 shadow-lg"
                 />
                 <h3 className="text-lg font-bold text-white">{st.title}</h3>
                 <p className="text-sm text-slate-300 leading-relaxed">{st.description}</p>
@@ -406,46 +448,48 @@ export default function LandingPage() {
         </section>
 
         {/* 7. Planos e preços configuráveis */}
-        <section id="planos" className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <div className="text-center max-w-2xl mx-auto mb-10 space-y-3">
-            <p className="text-xs font-bold uppercase tracking-widest text-[#2bff4d]">
-              Planos claros e sem surpresas
-            </p>
-            <h2 className="text-2xl sm:text-4xl font-bold text-white">
-              Comece com 10 dias grátis. Assine só depois de testar.
+        <section id="planos" className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+          <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
+            <span className="text-xs font-bold uppercase tracking-widest text-[#2bff4d]">
+              Planos transparentes
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
+              Comece 10 dias grátis. Assine só depois de ver funcionando.
             </h2>
-            <p className="text-sm text-slate-300">
-              Após o período gratuito, pague mensalmente via Pix Automático ou Cartão de Crédito.
+            <p className="text-sm sm:text-base text-slate-300">
+              Sem cartão ou Pix adiantado no teste. Quando aprovar, pague mensalmente via{" "}
+              <strong className="text-white">Pix Automático</strong> ou{" "}
+              <strong className="text-white">Cartão de Crédito</strong>.
             </p>
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-3">
+          <div className="grid gap-6 lg:grid-cols-3 items-stretch">
             {DEFAULT_PLANS_CATALOG.map((plan) => (
               <div
                 key={plan.slug}
-                className={`rounded-3xl p-7 flex flex-col justify-between space-y-6 border ${
+                className={`rounded-3xl p-7 flex flex-col justify-between space-y-6 border transition ${
                   plan.highlight
-                    ? "border-[#2bff4d] bg-[#0b1f40] shadow-2xl kairos-glow-green"
-                    : "border-slate-800 bg-[#081833]/80"
+                    ? "border-[#2bff4d] bg-gradient-to-b from-[#0b2349] to-[#06142c] shadow-2xl kairos-glow-green lg:-translate-y-2"
+                    : "border-slate-800 kairos-glass-card"
                 }`}
               >
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xl font-bold text-white">{plan.name}</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xl font-extrabold text-white">{plan.name}</h3>
                     {plan.badge && (
-                      <span className="rounded-full bg-[#2bff4d] px-3 py-1 text-[11px] font-extrabold text-[#040d1e]">
+                      <span className="rounded-full bg-[#2bff4d] px-3 py-1 text-[11px] font-extrabold text-[#030916]">
                         {plan.badge}
                       </span>
                     )}
                   </div>
-                  <p className="text-sm text-slate-300">{plan.description}</p>
-                  <div className="pt-2">
+                  <p className="text-sm text-slate-300 leading-relaxed">{plan.description}</p>
+                  <div className="pt-2 pb-1 border-b border-slate-800/80">
                     <span className="text-4xl font-extrabold text-white">{plan.priceLabel}</span>
-                    <span className="text-sm text-slate-400"> / mês</span>
+                    <span className="text-sm text-slate-400"> / mês após os 10 dias</span>
                   </div>
-                  <ul className="space-y-2.5 pt-2 text-sm text-slate-200">
+                  <ul className="space-y-3 pt-1 text-sm text-slate-200">
                     {plan.features.map((feat) => (
-                      <li key={feat} className="flex items-start gap-2">
+                      <li key={feat} className="flex items-start gap-2.5">
                         <CheckCircle2 className="h-4 w-4 text-[#2bff4d] shrink-0 mt-0.5" />
                         <span>{feat}</span>
                       </li>
@@ -455,9 +499,9 @@ export default function LandingPage() {
 
                 <Link
                   href={`/cadastro?plano=${plan.slug}`}
-                  className={`inline-flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-extrabold transition ${
+                  className={`inline-flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-4 text-sm font-extrabold transition ${
                     plan.highlight
-                      ? "bg-[#2bff4d] text-[#040d1e] hover:bg-[#5cff76]"
+                      ? "bg-[#2bff4d] text-[#030916] hover:bg-[#5cff76]"
                       : "border border-slate-700 bg-[#040d1e] text-white hover:border-[#2bff4d]"
                   }`}
                 >
@@ -472,21 +516,23 @@ export default function LandingPage() {
         {/* 8. Perguntas frequentes */}
         <section id="faq" className="mx-auto max-w-4xl px-4 py-14 sm:px-6">
           <div className="text-center mb-10 space-y-2">
-            <p className="text-xs font-bold uppercase tracking-widest text-cyan-400">
+            <span className="text-xs font-bold uppercase tracking-widest text-cyan-400">
+              Dúvidas comuns
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-extrabold text-white">
               Perguntas frequentes
-            </p>
-            <h2 className="text-2xl sm:text-3xl font-bold text-white">Tire suas dúvidas</h2>
+            </h2>
           </div>
 
           <div className="space-y-3">
             {FAQS.map((item) => (
               <details
                 key={item.q}
-                className="group rounded-2xl border border-slate-800 bg-[#081833]/80 p-5"
+                className="group rounded-2xl kairos-glass-card p-5 open:border-[#2bff4d]/40 transition"
               >
                 <summary className="cursor-pointer list-none font-bold text-white flex items-center justify-between gap-4">
                   <span>{item.q}</span>
-                  <span className="text-[#2bff4d] text-xl leading-none group-open:rotate-45 transition">
+                  <span className="h-7 w-7 rounded-full border border-slate-700 flex items-center justify-center text-[#2bff4d] text-lg leading-none group-open:rotate-45 group-open:border-[#2bff4d] transition shrink-0">
                     +
                   </span>
                 </summary>
@@ -496,51 +542,64 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 9. Botão de contratação / CTA final */}
-        <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <div className="rounded-3xl border border-[#2bff4d]/40 bg-gradient-to-br from-[#0a1f42] via-[#071631] to-[#040d1e] p-8 sm:p-12 flex flex-col md:flex-row items-center justify-between gap-8">
-            <div className="flex flex-col sm:flex-row items-center gap-6 text-center sm:text-left">
-              <img
-                src="/mascot/kairos-principal.webp"
-                alt="Mascote KAIROS convidando para começar"
-                className="h-28 w-28 sm:h-36 sm:w-36 rounded-2xl object-cover border border-[#2bff4d]/40 shadow-xl"
-              />
-              <div className="space-y-2 max-w-xl">
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
-                  Pronto para ter o KAIROS cuidando dos seus primeiros atendimentos?
-                </h2>
-                <p className="text-sm sm:text-base text-slate-300">
-                  Cadastre sua empresa agora e teste gratuitamente por 10 dias no seu WhatsApp.
-                </p>
+        {/* 9. CTA final com destaque */}
+        <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+          <div className="relative overflow-hidden rounded-[2rem] border border-[#2bff4d]/45 bg-gradient-to-br from-[#0b2349] via-[#06142c] to-[#030916] p-8 sm:p-12 shadow-2xl kairos-glow-green">
+            <div className="relative flex flex-col md:flex-row items-center justify-between gap-8">
+              <div className="flex flex-col sm:flex-row items-center gap-6 text-center sm:text-left">
+                <img
+                  src="/mascot/kairos-principal.webp"
+                  alt="Mascote KAIROS pronto para começar"
+                  className="h-32 w-32 sm:h-40 sm:w-40 rounded-2xl object-cover border border-[#2bff4d]/50 shadow-2xl shrink-0"
+                />
+                <div className="space-y-2.5 max-w-xl">
+                  <span className="inline-block text-xs font-bold uppercase tracking-widest text-[#2bff4d]">
+                    Teste sem risco agora mesmo
+                  </span>
+                  <h2 className="text-2xl sm:text-4xl font-extrabold text-white leading-tight">
+                    Coloque o KAIROS para atender seu WhatsApp hoje.
+                  </h2>
+                  <p className="text-sm sm:text-base text-slate-300">
+                    10 dias grátis, configuração em minutos conversando com o mascote e controle
+                    total no seu celular.
+                  </p>
+                </div>
               </div>
-            </div>
 
-            <Link
-              href="/cadastro"
-              className="shrink-0 inline-flex items-center gap-2 rounded-2xl bg-[#2bff4d] px-7 py-4 text-base font-extrabold text-[#040d1e] hover:bg-[#5cff76] transition kairos-glow-green"
-            >
-              Começar 10 dias grátis
-              <ArrowRight className="h-5 w-5" />
-            </Link>
+              <Link
+                href="/cadastro"
+                className="shrink-0 w-full md:w-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-[#2bff4d] px-8 py-4 text-base font-extrabold text-[#030916] hover:bg-[#5cff76] hover:-translate-y-0.5 transition kairos-glow-green"
+              >
+                Começar 10 dias grátis
+                <ArrowRight className="h-5 w-5" />
+              </Link>
+            </div>
           </div>
         </section>
       </main>
 
-      {/* 10. Rodapé com informações da empresa */}
-      <footer className="border-t border-slate-800/80 bg-[#030916] py-10">
+      {/* 10. Rodapé institucional */}
+      <footer className="border-t border-slate-800/80 bg-[#020611] py-12">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 text-sm text-slate-400">
-          <div className="space-y-1">
-            <p className="font-bold text-white">KAIROS Assistente</p>
-            <p className="text-xs">
-              KAIROS Tecnologia · Plataforma independente de atendimento inteligente no WhatsApp.
-            </p>
-            <p className="text-xs text-slate-500">
-              Suporte comercial e operacional: contato@kairostecnologia.cloud
-            </p>
+          <div className="flex items-center gap-3.5">
+            <img
+              src="/mascot/kairos-avatar.webp"
+              alt="KAIROS"
+              className="h-10 w-10 rounded-xl border border-[#2bff4d]/40 object-cover"
+            />
+            <div className="space-y-0.5">
+              <p className="font-extrabold text-white">KAIROS Assistente</p>
+              <p className="text-xs">
+                KAIROS Tecnologia · Atendimento inteligente no WhatsApp para pequenas empresas.
+              </p>
+              <p className="text-xs text-slate-500">
+                Suporte comercial e operacional: contato@kairostecnologia.cloud
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap gap-5 text-xs sm:text-sm">
-            <Link href="/cadastro" className="text-[#2bff4d] font-semibold hover:underline">
+          <div className="flex flex-wrap gap-5 text-xs sm:text-sm font-medium">
+            <Link href="/cadastro" className="text-[#2bff4d] font-bold hover:underline">
               Começar 10 dias grátis
             </Link>
             <Link href="/entrar" className="hover:text-white transition">
@@ -555,6 +614,17 @@ export default function LandingPage() {
           </div>
         </div>
       </footer>
+
+      {/* Barra CTA fixa no celular para aumentar conversão */}
+      <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-800 bg-[#030916]/95 p-3 backdrop-blur-lg sm:hidden">
+        <Link
+          href="/cadastro"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#2bff4d] py-3 text-sm font-extrabold text-[#030916] shadow-lg"
+        >
+          <Sparkles className="h-4 w-4" />
+          Começar 10 dias grátis
+        </Link>
+      </div>
     </div>
   );
 }

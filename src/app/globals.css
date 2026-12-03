@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 :root {
-  --kairos-navy-950: #040d1e;
-  --kairos-navy-900: #081833;
-  --kairos-navy-800: #0d244a;
+  --kairos-navy-950: #030916;
+  --kairos-navy-900: #06142c;
+  --kairos-navy-800: #0c2147;
   --kairos-green: #2bff4d;
   --kairos-green-soft: #1ed641;
   --kairos-cyan: #0ea5e9;
-  --kairos-surface: #0b1c3a;
+  --kairos-surface: #091a38;
   --kairos-ink: #f8fafc;
 }
 
@@ -29,17 +29,94 @@
 
 .kairos-grid-bg {
   background-image:
-    radial-gradient(circle at 20% 20%, rgba(43, 255, 77, 0.12), transparent 36%),
-    radial-gradient(circle at 80% 10%, rgba(14, 165, 233, 0.16), transparent 38%),
-    linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
-  background-size: auto, auto, 44px 44px, 44px 44px;
+    radial-gradient(circle at 18% 15%, rgba(43, 255, 77, 0.13), transparent 36%),
+    radial-gradient(circle at 82% 10%, rgba(14, 165, 233, 0.18), transparent 40%),
+    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+  background-size: auto, auto, 48px 48px, 48px 48px;
+}
+
+.kairos-hero-mesh {
+  background-image:
+    radial-gradient(ellipse 68% 54% at 72% 28%, rgba(43, 255, 77, 0.14), transparent 70%),
+    radial-gradient(ellipse 65% 58% at 22% 18%, rgba(14, 165, 233, 0.18), transparent 72%),
+    radial-gradient(ellipse 45% 40% at 50% 95%, rgba(14, 165, 233, 0.08), transparent 75%),
+    linear-gradient(to right, rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+  background-size: auto, auto, auto, 52px 52px, 52px 52px;
+}
+
+.kairos-glass-card {
+  background: linear-gradient(155deg, rgba(11, 29, 61, 0.86), rgba(5, 14, 33, 0.92));
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 20px 50px -20px rgba(2, 6, 23, 0.85);
+  backdrop-filter: blur(14px);
 }
 
 .kairos-glow-green {
-  box-shadow: 0 0 32px rgba(43, 255, 77, 0.22);
+  box-shadow: 0 0 36px rgba(43, 255, 77, 0.25);
 }
 
 .kairos-glow-cyan {
-  box-shadow: 0 0 36px rgba(14, 165, 233, 0.18);
+  box-shadow: 0 0 42px rgba(14, 165, 233, 0.2);
+}
+
+@keyframes kairos-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes kairos-pulse-ring {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.97);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes kairos-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.kairos-animate-float {
+  animation: kairos-float 4.8s ease-in-out infinite;
+}
+
+.kairos-animate-float-delayed {
+  animation: kairos-float 5.4s ease-in-out 1.2s infinite;
+}
+
+.kairos-animate-ring {
+  animation: kairos-pulse-ring 4.2s ease-in-out infinite;
+}
+
+.kairos-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: kairos-marquee 32s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kairos-animate-float,
+  .kairos-animate-float-delayed,
+  .kairos-animate-ring,
+  .kairos-marquee-track {
+    animation: none;
+  }
 }
