@@ -1,5 +1,5 @@
 export interface PlanCatalogItem {
-  slug: "essencial" | "profissional" | "escala";
+  slug: "basico" | "essencial" | "profissional" | "escala";
   name: string;
   description: string;
   priceCents: number;
@@ -15,6 +15,24 @@ export interface PlanCatalogItem {
 }
 
 export const DEFAULT_PLANS_CATALOG: PlanCatalogItem[] = [
+  {
+    slug: "basico",
+    name: "Básico",
+    description: "Para quem quer começar no automático com economia e atendimento 24h.",
+    priceCents: 4799,
+    priceLabel: "R$ 47,99",
+    maxMessagesMonth: 1000,
+    maxTokensMonth: 1000000,
+    maxAgentRunsMonth: 1200,
+    maxToolCallsMonth: 2000,
+    maxWhatsappSessions: 1,
+    features: [
+      "1 instância de WhatsApp conectada",
+      "Até 1.000 mensagens/mês (tokens inclusos)",
+      "Configuração conversando com o KAIROS",
+      "Assuma a conversa manual quando quiser",
+    ],
+  },
   {
     slug: "essencial",
     name: "Essencial",

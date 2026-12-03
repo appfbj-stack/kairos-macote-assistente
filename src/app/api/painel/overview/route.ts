@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
     }
 
     const pool = getPool();
-    const [convCountRes, contactCountRes, recentRes] = await Promise.all([
+    const [convCountRes, contactCountRes, recentRes, msgMonthRes, aiMonthRes] = await Promise.all([
       pool.query<{ total: string; pending_human: string }>(
         `SELECT COUNT(*)::text AS total,
                 COUNT(*) FILTER (WHERE status = 'pending_human' OR mode = 'human')::text AS pending_human
@@ -60,6 +60,19 @@ export async function GET(req: NextRequest) {
          LIMIT 5`,
         [session.tenantId],
       ),
+      pool.query<{ messages: string }>(
+        `SELECT COUNT(*)::text AS messages
+         FROM messages
+         WHERE tenant_id = $1 AND created_at >= date_trunc('month', now())`,
+        [session.tenantId],
+      ),
+      pool.query<{ tokens: string; runs: string }>(
+        `SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0)::text AS tokens,
+                COUNT(*)::text AS runs
+         FROM ai_usage_ledger
+         WHERE tenant_id = $1 AND created_at >= date_trunc('month', now())`,
+        [session.tenantId],
+      ),
     ]);
 
     return NextResponse.json({
@@ -84,6 +97,14 @@ export async function GET(req: NextRequest) {
         conversationsTotal: Number(convCountRes.rows[0]?.total ?? 0),
         pendingHuman: Number(convCountRes.rows[0]?.pending_human ?? 0),
         contactsTotal: Number(contactCountRes.rows[0]?.total ?? 0),
+      },
+      usage: {
+        messages: Number(msgMonthRes.rows[0]?.messages ?? 0),
+        maxMessages: ctx.maxMessagesMonth,
+        tokens: Number(aiMonthRes.rows[0]?.tokens ?? 0),
+        maxTokens: ctx.maxTokensMonth,
+        agentRuns: Number(aiMonthRes.rows[0]?.runs ?? 0),
+        maxAgentRuns: ctx.maxAgentRunsMonth,
       },
       recentConversations: recentRes.rows,
     });

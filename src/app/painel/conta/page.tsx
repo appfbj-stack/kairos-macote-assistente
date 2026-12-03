@@ -12,6 +12,7 @@ import {
   Unplug,
 } from "lucide-react";
 import { formatCurrencyBRL } from "@/lib/plans-catalog";
+import { UsageMeter } from "@/components/painel/UsageMeter";
 
 interface WhatsAppData {
   provider: string;
@@ -48,7 +49,7 @@ interface BillingData {
   };
   plans: Array<{
     id: string;
-    slug: "essencial" | "profissional" | "escala";
+    slug: "basico" | "essencial" | "profissional" | "escala";
     name: string;
     description: string;
     price_cents: number;
@@ -148,7 +149,7 @@ export default function ContaPage() {
     }
   }
 
-  async function handleCheckout(planSlug: "essencial" | "profissional" | "escala") {
+  async function handleCheckout(planSlug: "basico" | "essencial" | "profissional" | "escala") {
     setCheckoutNotice(null);
     const res = await fetch("/api/painel/billing", {
       method: "POST",
@@ -341,22 +342,16 @@ export default function ContaPage() {
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-2xl border border-slate-800 bg-[#040d1e]/70 p-4 space-y-1">
-              <span className="text-xs text-slate-400">Mensagens usadas neste mês</span>
-              <p className="text-lg font-extrabold text-white">
-                {billing.usage.messages} / {billing.limits.maxMessagesMonth}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-800 bg-[#040d1e]/70 p-4 space-y-1">
-              <span className="text-xs text-slate-400">Execuções do assistente neste mês</span>
-              <p className="text-lg font-extrabold text-white">
-                {billing.usage.agentRuns} / {billing.limits.maxAgentRunsMonth}
-              </p>
-            </div>
-          </div>
+          <UsageMeter
+            messages={billing.usage.messages}
+            maxMessages={billing.limits.maxMessagesMonth}
+            tokens={billing.usage.tokens}
+            maxTokens={billing.limits.maxTokensMonth}
+            planName={billing.currentPlanName}
+            showUpgradeLink={false}
+          />
 
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {billing.plans.map((plan) => (
               <div
                 key={plan.id}

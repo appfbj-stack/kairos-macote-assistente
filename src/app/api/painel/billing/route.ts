@@ -8,7 +8,7 @@ import { checkTenantAiQuota } from "@/lib/usage/guard";
 export const dynamic = "force-dynamic";
 
 const checkoutSchema = z.object({
-  planSlug: z.enum(["essencial", "profissional", "escala"]),
+  planSlug: z.enum(["basico", "essencial", "profissional", "escala"]),
   paymentMethod: z.enum(["pix_automatico", "cartao_credito"]),
 });
 

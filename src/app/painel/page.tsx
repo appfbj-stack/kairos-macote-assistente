@@ -11,6 +11,7 @@ import {
   Smartphone,
   Users,
 } from "lucide-react";
+import { UsageMeter } from "@/components/painel/UsageMeter";
 
 interface OverviewData {
   tenantName: string;
@@ -33,6 +34,14 @@ interface OverviewData {
     conversationsTotal: number;
     pendingHuman: number;
     contactsTotal: number;
+  };
+  usage: {
+    messages: number;
+    maxMessages: number;
+    tokens: number;
+    maxTokens: number;
+    agentRuns: number;
+    maxAgentRuns: number;
   };
   recentConversations: Array<{
     id: string;
@@ -247,6 +256,15 @@ export default function PainelInicioPage() {
           </p>
         </Link>
       </section>
+
+      {/* Barra de consumo mensal (mensagens e tokens de IA) */}
+      <UsageMeter
+        messages={data.usage.messages}
+        maxMessages={data.usage.maxMessages}
+        tokens={data.usage.tokens}
+        maxTokens={data.usage.maxTokens}
+        planName={data.lifecycle.planName}
+      />
 
       {/* Últimas conversas */}
       <section className="rounded-3xl border border-slate-800 bg-[#081833] p-5 sm:p-6 space-y-4">

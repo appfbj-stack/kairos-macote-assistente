@@ -67,7 +67,7 @@ const adminActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("change_plan"),
     tenantId: z.string().uuid(),
-    planSlug: z.enum(["essencial", "profissional", "escala"]),
+    planSlug: z.enum(["basico", "essencial", "profissional", "escala"]),
   }),
 ]);
 

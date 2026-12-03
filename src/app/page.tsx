@@ -463,7 +463,7 @@ export default function LandingPage() {
             </p>
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-3 items-stretch">
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4 items-stretch">
             {DEFAULT_PLANS_CATALOG.map((plan) => (
               <div
                 key={plan.slug}
