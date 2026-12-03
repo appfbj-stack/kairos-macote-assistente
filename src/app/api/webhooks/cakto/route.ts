@@ -141,14 +141,15 @@ export async function POST(req: NextRequest) {
           [tenantId, matchedPlan.id],
         );
       }
-    } else if (event.action === "mark_late") {
+    } else if (event.action === "mark_late" || event.action === "pause") {
+      const subStatus = event.action === "pause" ? "paused" : "late";
       await client.query(
-        "UPDATE subscriptions SET status = 'late', updated_at = now() WHERE tenant_id = $1",
-        [tenantId],
+        "UPDATE subscriptions SET status = $2, updated_at = now() WHERE tenant_id = $1",
+        [tenantId, subStatus],
       );
       await client.query(
-        "UPDATE tenants SET status = 'inadimplente', blocked_reason = 'cakto_renewal_refused', updated_at = now() WHERE id = $1",
-        [tenantId],
+        "UPDATE tenants SET status = 'inadimplente', blocked_reason = $2, updated_at = now() WHERE id = $1",
+        [tenantId, event.action === "pause" ? "cakto_paused" : "cakto_renewal_refused"],
       );
     } else if (event.action === "cancel" || event.action === "refund") {
       const subStatus = event.action === "refund" ? "refunded" : "canceled";
