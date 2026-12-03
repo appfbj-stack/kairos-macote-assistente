@@ -48,6 +48,8 @@ services:
         condition: service_started
     expose:
       - "3000"
+    ports:
+      - "127.0.0.1:${APP_HOST_PORT:-3417}:3000"
     environment:
       NODE_ENV: production
       DATABASE_URL: "postgresql://${POSTGRES_USER:-kairos_assistente}:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no ambiente}@kairos-assistente-db:5432/kairos_assistente"
