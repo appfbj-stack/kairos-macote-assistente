@@ -18,6 +18,7 @@ interface WhatsAppData {
   sessionName: string;
   status: string;
   phoneNumber: string | null;
+  qrBase64?: string | null;
   autoReplyEnabled: boolean;
   whatsappAllowed: boolean;
 }
@@ -61,6 +62,7 @@ export default function ContaPage() {
   const [billing, setBilling] = useState<BillingData | null>(null);
   const [qrBase64, setQrBase64] = useState<string | null>(null);
   const [waBusy, setWaBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [waNotice, setWaNotice] = useState<string | null>(null);
   const [checkoutMethod, setCheckoutMethod] = useState<"pix_automatico" | "cartao_credito">(
     "pix_automatico",
@@ -78,7 +80,15 @@ export default function ContaPage() {
         router.push("/entrar");
         return;
       }
-      if (waRes.ok) setWa(await waRes.json());
+      if (waRes.ok) {
+        const waJson = (await waRes.json()) as WhatsAppData;
+        setWa(waJson);
+        if (waJson.status === "connected") {
+          setQrBase64(null);
+        } else if (waJson.qrBase64) {
+          setQrBase64(waJson.qrBase64);
+        }
+      }
       if (billRes.ok) setBilling(await billRes.json());
     } finally {
       setLoading(false);
@@ -89,12 +99,23 @@ export default function ContaPage() {
     void loadAll();
   }, []);
 
+  // Polling automático enquanto aguarda QR Code ou leitura no celular
+  useEffect(() => {
+    if (wa?.status !== "starting" && wa?.status !== "scan_qr") return;
+    const timer = setInterval(() => {
+      void loadAll();
+    }, 3500);
+    return () => clearInterval(timer);
+  }, [wa?.status]);
+
   async function handleWaAction(
-    action: "connect" | "refresh_qr" | "disconnect" | "toggle_auto_reply",
+    action: "connect" | "refresh_qr" | "disconnect" | "sync" | "toggle_auto_reply",
     enabled?: boolean,
   ) {
-    setWaBusy(true);
+    if (action === "sync") setSyncing(true);
+    else setWaBusy(true);
     setWaNotice(null);
+
     try {
       const res = await fetch("/api/painel/whatsapp", {
         method: "POST",
@@ -108,7 +129,14 @@ export default function ContaPage() {
         setWaNotice(json.message || "Erro ao comunicar com o serviço de WhatsApp.");
         return;
       }
-      if (json.qrBase64) {
+
+      if (action === "sync") {
+        setWaNotice(
+          json.connected
+            ? `Sincronizado! ${json.contactsSynced} contato(s) e ${json.conversationsSynced} conversa(s) importada(s). Veja em Contatos e Conversas.`
+            : "Conecte seu WhatsApp primeiro para sincronizar os contatos.",
+        );
+      } else if (json.qrBase64) {
         setQrBase64(json.qrBase64);
       } else if (action === "disconnect" || json.status === "connected") {
         setQrBase64(null);
@@ -116,6 +144,7 @@ export default function ContaPage() {
       await loadAll();
     } finally {
       setWaBusy(false);
+      setSyncing(false);
     }
   }
 
@@ -166,7 +195,7 @@ export default function ContaPage() {
                 <span className="font-bold text-[#2bff4d]">
                   {wa?.status === "connected"
                     ? "Conectado"
-                    : wa?.status === "scan_qr"
+                    : wa?.status === "scan_qr" || wa?.status === "starting"
                       ? "Aguardando leitura do QR Code"
                       : "Desconectado"}
                 </span>
@@ -185,6 +214,18 @@ export default function ContaPage() {
               <QrCode className="h-4 w-4" />
               {wa?.status === "connected" ? "Reconectar" : "Conectar via QR Code"}
             </button>
+
+            {wa?.status === "connected" && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={() => void handleWaAction("sync")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#2bff4d]/50 bg-[#2bff4d]/10 px-3.5 py-2.5 text-xs font-bold text-[#2bff4d] hover:bg-[#2bff4d]/20 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+                {syncing ? "Sincronizando..." : "Sincronizar contatos"}
+              </button>
+            )}
 
             <button
               type="button"
@@ -251,7 +292,7 @@ export default function ContaPage() {
         )}
 
         {waNotice && (
-          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <div className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-3 text-xs text-cyan-100">
             {waNotice}
           </div>
         )}

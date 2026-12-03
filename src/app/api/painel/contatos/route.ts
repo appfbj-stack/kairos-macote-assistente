@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { readSessionFromRequest } from "@/lib/auth/session";
 import { getPool } from "@/lib/db";
+import { syncTenantWhatsAppData } from "@/lib/whatsapp/sync";
 
 export const dynamic = "force-dynamic";
 
@@ -11,9 +13,28 @@ export async function GET(req: NextRequest) {
   }
 
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim();
+  const forceSync = req.nextUrl.searchParams.get("sync") === "1";
 
   try {
     const pool = getPool();
+    let syncSummary: { contactsSynced: number; conversationsSynced: number; connected: boolean } | null = null;
+
+    if (forceSync) {
+      syncSummary = await syncTenantWhatsAppData(session.tenantId);
+    } else if (!q) {
+      const checkRes = await pool.query<{ total: string; session_name: string | null }>(
+        `SELECT (SELECT COUNT(*) FROM contacts WHERE tenant_id = $1)::text AS total,
+                (SELECT session_name FROM whatsapp_sessions WHERE tenant_id = $1 LIMIT 1) AS session_name`,
+        [session.tenantId],
+      );
+      if (Number(checkRes.rows[0]?.total ?? 0) === 0 && process.env.WAHA_GOWS_BASE_URL) {
+        syncSummary = await syncTenantWhatsAppData(
+          session.tenantId,
+          checkRes.rows[0]?.session_name,
+        ).catch(() => null);
+      }
+    }
+
     const res = await pool.query<{
       id: string;
       name: string;
@@ -47,13 +68,95 @@ export async function GET(req: NextRequest) {
        WHERE ct.tenant_id = $1
          AND ($2 = '' OR ct.name ILIKE $3 OR ct.phone ILIKE $3 OR ct.interest ILIKE $3)
        ORDER BY ct.last_contact_at DESC
-       LIMIT 100`,
+       LIMIT 200`,
       [session.tenantId, q, `%${q}%`],
     );
 
-    return NextResponse.json({ items: res.rows });
+    return NextResponse.json({ items: res.rows, sync: syncSummary });
   } catch (err) {
-    console.error("[painel/contatos] erro:", err);
+    console.error("[painel/contatos GET] erro:", err);
     return NextResponse.json({ error: "failed_to_load_contacts" }, { status: 500 });
+  }
+}
+
+const startChatSchema = z.union([
+  z.object({ contactId: z.string().uuid() }),
+  z.object({
+    phone: z.string().trim().min(8).max(20),
+    name: z.string().trim().max(120).optional(),
+  }),
+]);
+
+export async function POST(req: NextRequest) {
+  const session = readSessionFromRequest(req);
+  if (!session) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  let raw: unknown;
+  try {
+    raw = await req.json();
+  } catch {
+    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+  }
+
+  const parsed = startChatSchema.safeParse(raw);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "invalid_contact_request" }, { status: 400 });
+  }
+
+  try {
+    const pool = getPool();
+    let contactId: string | null = null;
+
+    if ("contactId" in parsed.data) {
+      const check = await pool.query<{ id: string }>(
+        "SELECT id FROM contacts WHERE id = $1 AND tenant_id = $2 LIMIT 1",
+        [parsed.data.contactId, session.tenantId],
+      );
+      contactId = check.rows[0]?.id ?? null;
+      if (!contactId) {
+        return NextResponse.json({ error: "contact_not_found" }, { status: 404 });
+      }
+    } else {
+      const digits = parsed.data.phone.replace(/\D+/g, "");
+      if (digits.length < 8) {
+        return NextResponse.json({ error: "invalid_phone" }, { status: 400 });
+      }
+      const upsert = await pool.query<{ id: string }>(
+        `INSERT INTO contacts (tenant_id, phone, name, attendance_status)
+         VALUES ($1, $2, $3, 'manual')
+         ON CONFLICT (tenant_id, phone) DO UPDATE SET
+           name = CASE WHEN contacts.name = '' AND EXCLUDED.name <> '' THEN EXCLUDED.name ELSE contacts.name END,
+           last_contact_at = now()
+         RETURNING id`,
+        [session.tenantId, digits, parsed.data.name ?? ""],
+      );
+      contactId = upsert.rows[0].id;
+    }
+
+    const existingConv = await pool.query<{ id: string }>(
+      `SELECT id FROM conversations
+       WHERE tenant_id = $1 AND contact_id = $2
+       ORDER BY last_message_at DESC
+       LIMIT 1`,
+      [session.tenantId, contactId],
+    );
+
+    if (existingConv.rows[0]?.id) {
+      return NextResponse.json({ ok: true, conversationId: existingConv.rows[0].id });
+    }
+
+    const created = await pool.query<{ id: string }>(
+      `INSERT INTO conversations (tenant_id, contact_id, mode, status, unread_count)
+       VALUES ($1, $2, 'human', 'open', 0)
+       RETURNING id`,
+      [session.tenantId, contactId],
+    );
+
+    return NextResponse.json({ ok: true, conversationId: created.rows[0].id }, { status: 201 });
+  } catch (err) {
+    console.error("[painel/contatos POST] erro:", err);
+    return NextResponse.json({ error: "start_chat_failed" }, { status: 500 });
   }
 }

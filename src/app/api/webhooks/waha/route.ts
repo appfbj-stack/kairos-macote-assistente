@@ -4,6 +4,7 @@ import { getPool } from "@/lib/db";
 import { callKairosIntelligence } from "@/lib/intelligence/client";
 import { evaluateTenantAccess, type TenantLifecycleStatus } from "@/lib/lifecycle";
 import { checkTenantAiQuota } from "@/lib/usage/guard";
+import { extractPhoneFromWahaJid } from "@/lib/whatsapp/adapter";
 import { WahaGowsAdapter } from "@/lib/whatsapp/waha-gows";
 
 export const dynamic = "force-dynamic";
@@ -85,10 +86,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ignored: body.event ?? "non_inbound" });
   }
 
-  const senderPhone = (body.payload.from ?? "").split("@")[0]?.replace(/\D+/g, "") ?? "";
+  const senderPhone = extractPhoneFromWahaJid(body.payload.from);
   const messageText = (body.payload.body ?? "").trim();
   if (!senderPhone || !messageText) {
-    return NextResponse.json({ ok: true, ignored: "empty_message" });
+    return NextResponse.json({ ok: true, ignored: "empty_or_non_direct_message" });
   }
 
   // Persiste contato, conversa e mensagem mesmo se o trial venceu (regra: nunca apagar dados).

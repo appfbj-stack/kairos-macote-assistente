@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, Send, UserCheck } from "lucide-react";
+import { Bot, RefreshCw, Send, UserCheck } from "lucide-react";
 
 interface ConversationRow {
   id: string;
@@ -29,12 +29,18 @@ export default function ConversasPage() {
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [manualText, setManualText] = useState("");
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  async function loadConversations(targetId?: string) {
+  async function loadConversations(targetId?: string, forceSync: boolean = false) {
+    if (forceSync) setSyncing(true);
     try {
-      const qs = targetId ? `?conversationId=${encodeURIComponent(targetId)}` : "";
+      const params = new URLSearchParams();
+      if (targetId) params.set("conversationId", targetId);
+      if (forceSync) params.set("sync", "1");
+      const qs = params.toString() ? `?${params.toString()}` : "";
+
       const res = await fetch(`/api/painel/conversas${qs}`);
       if (res.status === 401) {
         router.push("/entrar");
@@ -48,6 +54,7 @@ export default function ConversasPage() {
       }
     } finally {
       setLoading(false);
+      setSyncing(false);
     }
   }
 
@@ -88,11 +95,23 @@ export default function ConversasPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-extrabold text-white">Conversas</h1>
-        <p className="text-xs sm:text-sm text-slate-400">
-          Acompanhe atendimentos do WhatsApp, assuma manualmente ou devolva para o KAIROS.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-white">Conversas</h1>
+          <p className="text-xs sm:text-sm text-slate-400">
+            Acompanhe atendimentos do WhatsApp, assuma manualmente ou devolva para o KAIROS.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={syncing}
+          onClick={() => void loadConversations(selectedId ?? undefined, true)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#2bff4d]/50 bg-[#2bff4d]/10 px-3.5 py-2 text-xs font-bold text-[#2bff4d] hover:bg-[#2bff4d]/20 disabled:opacity-50 cursor-pointer transition"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+          {syncing ? "Sincronizando..." : "Sincronizar WhatsApp"}
+        </button>
       </div>
 
       {loading ? (
@@ -103,7 +122,8 @@ export default function ConversasPage() {
         <div className="rounded-3xl border border-slate-800 bg-[#081833] p-8 text-center space-y-2">
           <p className="font-bold text-white">Nenhuma conversa registrada ainda</p>
           <p className="text-xs text-slate-400">
-            Assim que seus clientes enviarem mensagens no WhatsApp conectado, elas aparecerão aqui.
+            Clique em <strong>Sincronizar WhatsApp</strong> acima para puxar conversas recentes ou
+            inicie um atendimento pela aba <strong>Contatos</strong>.
           </p>
         </div>
       ) : (
@@ -184,34 +204,41 @@ export default function ConversasPage() {
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#050f23] max-h-[380px]">
-                  {messages.map((m) => {
-                    const isCustomer = m.sender_type === "customer";
-                    return (
-                      <div
-                        key={m.id}
-                        className={`flex ${isCustomer ? "justify-start" : "justify-end"}`}
-                      >
+                  {messages.length === 0 ? (
+                    <p className="text-xs text-slate-400 text-center py-8">
+                      Nenhuma mensagem ainda nesta conversa. Escreva abaixo para enviar pelo
+                      WhatsApp!
+                    </p>
+                  ) : (
+                    messages.map((m) => {
+                      const isCustomer = m.sender_type === "customer";
+                      return (
                         <div
-                          className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
-                            isCustomer
-                              ? "bg-[#152842] text-slate-100 rounded-bl-sm"
-                              : m.sender_type === "human"
-                                ? "bg-cyan-700 text-white rounded-br-sm"
-                                : "bg-[#005c4b] text-white rounded-br-sm"
-                          }`}
+                          key={m.id}
+                          className={`flex ${isCustomer ? "justify-start" : "justify-end"}`}
                         >
-                          <span className="block text-[10px] opacity-75 mb-0.5 font-semibold">
-                            {isCustomer
-                              ? "Cliente"
-                              : m.sender_type === "human"
-                                ? "Você (manual)"
-                                : "KAIROS"}
-                          </span>
-                          {m.body}
+                          <div
+                            className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                              isCustomer
+                                ? "bg-[#152842] text-slate-100 rounded-bl-sm"
+                                : m.sender_type === "human"
+                                  ? "bg-cyan-700 text-white rounded-br-sm"
+                                  : "bg-[#005c4b] text-white rounded-br-sm"
+                            }`}
+                          >
+                            <span className="block text-[10px] opacity-75 mb-0.5 font-semibold">
+                              {isCustomer
+                                ? "Cliente"
+                                : m.sender_type === "human"
+                                  ? "Você (manual)"
+                                  : "KAIROS"}
+                            </span>
+                            {m.body}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  )}
                 </div>
 
                 {feedback && (

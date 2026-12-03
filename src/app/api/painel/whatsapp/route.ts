@@ -5,12 +5,14 @@ import { getPool } from "@/lib/db";
 import { loadTenantRuntimeContext } from "@/lib/tenant-context";
 import { buildTenantSessionName } from "@/lib/whatsapp/adapter";
 import { WahaGowsAdapter } from "@/lib/whatsapp/waha-gows";
+import { syncTenantWhatsAppData } from "@/lib/whatsapp/sync";
 
 export const dynamic = "force-dynamic";
 
 const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("connect") }),
   z.object({ action: z.literal("refresh_qr") }),
+  z.object({ action: z.literal("sync") }),
   z.object({ action: z.literal("disconnect") }),
   z.object({ action: z.literal("toggle_auto_reply"), enabled: z.boolean() }),
 ]);
@@ -31,6 +33,7 @@ export async function GET(req: NextRequest) {
     const pool = getPool();
     let liveStatus = ctx.whatsappStatus;
     let phoneNumber = ctx.whatsappPhone;
+    let qrBase64: string | null = null;
 
     if (process.env.WAHA_GOWS_BASE_URL) {
       try {
@@ -41,10 +44,26 @@ export async function GET(req: NextRequest) {
 
         await pool.query(
           `UPDATE whatsapp_sessions
-           SET status = $2, phone_number = COALESCE($3, phone_number), updated_at = now()
+           SET status = $2,
+               phone_number = COALESCE($3, phone_number),
+               connected_at = CASE WHEN $2 = 'connected' AND connected_at IS NULL THEN now() ELSE connected_at END,
+               updated_at = now()
            WHERE tenant_id = $1`,
           [session.tenantId, liveStatus, phoneNumber],
         );
+
+        if (liveStatus === "scan_qr") {
+          const qr = await waha.getQrCode(sessionName);
+          qrBase64 = qr.qrBase64 ?? null;
+        } else if (liveStatus === "connected") {
+          const countRes = await pool.query<{ total: string }>(
+            "SELECT COUNT(*)::text AS total FROM contacts WHERE tenant_id = $1",
+            [session.tenantId],
+          );
+          if (Number(countRes.rows[0]?.total ?? 0) === 0) {
+            await syncTenantWhatsAppData(session.tenantId, sessionName).catch(() => {});
+          }
+        }
       } catch (err) {
         console.warn("[painel/whatsapp GET] WAHA status indisponível:", err);
       }
@@ -55,6 +74,7 @@ export async function GET(req: NextRequest) {
       sessionName,
       status: liveStatus,
       phoneNumber,
+      qrBase64,
       autoReplyEnabled: ctx.autoReplyEnabled,
       whatsappAllowed: ctx.access.whatsappAllowed,
       billingOnly: ctx.access.billingOnly,
@@ -120,6 +140,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, status: "disconnected" });
     }
 
+    if (payload.action === "sync") {
+      const summary = await syncTenantWhatsAppData(session.tenantId, sessionName);
+      return NextResponse.json({ ok: true, ...summary });
+    }
+
     // connect / refresh_qr
     if (!ctx.access.whatsappAllowed) {
       return NextResponse.json(
@@ -133,7 +158,10 @@ export async function POST(req: NextRequest) {
 
     if (payload.action === "connect") {
       const started = await waha.createAndStartSession(sessionName);
-      const qr = started.status === "connected" ? { status: "connected" as const, qrBase64: null } : await waha.getQrCode(sessionName);
+      const qr =
+        started.status === "connected"
+          ? { status: "connected" as const, qrBase64: null }
+          : await waha.getQrCode(sessionName);
 
       await pool.query(
         `UPDATE whatsapp_sessions
@@ -141,6 +169,10 @@ export async function POST(req: NextRequest) {
          WHERE tenant_id = $1`,
         [session.tenantId, qr.status, started.phoneNumber ?? null],
       );
+
+      if (qr.status === "connected") {
+        await syncTenantWhatsAppData(session.tenantId, sessionName).catch(() => {});
+      }
 
       await pool.query(
         `INSERT INTO integration_logs (tenant_id, provider, level, message)
@@ -162,6 +194,9 @@ export async function POST(req: NextRequest) {
       "UPDATE whatsapp_sessions SET status = $2, updated_at = now() WHERE tenant_id = $1",
       [session.tenantId, qr.status],
     );
+    if (qr.status === "connected") {
+      await syncTenantWhatsAppData(session.tenantId, sessionName).catch(() => {});
+    }
 
     return NextResponse.json({
       ok: true,

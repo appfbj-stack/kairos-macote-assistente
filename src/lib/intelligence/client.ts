@@ -166,8 +166,9 @@ async function callMiniMaxDirect(
   };
 
   const rawReply = data.choices?.[0]?.message?.content ?? "";
+  const cleaned = stripReasoningTags(rawReply).replace(/\*\*(.*?)\*\*/g, "$1");
   return {
-    reply: stripReasoningTags(rawReply),
+    reply: cleaned,
     model: data.model ?? model,
     promptTokens: data.usage?.prompt_tokens ?? 0,
     completionTokens: data.usage?.completion_tokens ?? 0,
