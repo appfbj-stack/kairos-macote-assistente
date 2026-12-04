@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getPool } from "@/lib/db";
 import { callKairosIntelligence } from "@/lib/intelligence/client";
+import {
+  executeAgentActions,
+  generateConversationReportHeuristic,
+} from "@/lib/intelligence/tools";
 import { evaluateTenantAccess, type TenantLifecycleStatus } from "@/lib/lifecycle";
 import { checkTenantAiQuota } from "@/lib/usage/guard";
 import {
@@ -288,7 +292,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ai_executed: false, reason: `quota_exceeded:${quota.exceededMetric}` });
   }
 
-  const [cfgRes, memRes, histRes] = await Promise.all([
+  const [cfgRes, memRes, histRes, contactMemRes, upcomingApptRes] = await Promise.all([
     pool.query<{
       company_name: string;
       services_summary: string;
@@ -322,6 +326,25 @@ export async function POST(req: NextRequest) {
        LIMIT 6`,
       [ctx.tenant_id, conversationId],
     ),
+    pool.query<{ category: string; fact_key: string; fact_value: string }>(
+      `SELECT category, fact_key, fact_value
+       FROM contact_memories
+       WHERE tenant_id = $1 AND contact_id = $2
+       ORDER BY updated_at DESC
+       LIMIT 15`,
+      [ctx.tenant_id, contactId],
+    ),
+    pool.query<{ title: string; starts_at: Date; ends_at: Date; status: string }>(
+      `SELECT title, starts_at, ends_at, status
+       FROM appointments
+       WHERE tenant_id = $1
+         AND status IN ('scheduled', 'confirmed')
+         AND starts_at >= now() - interval '1 hour'
+         AND starts_at <= now() + interval '14 days'
+       ORDER BY starts_at ASC
+       LIMIT 30`,
+      [ctx.tenant_id],
+    ),
   ]);
 
   const cfg = cfgRes.rows[0];
@@ -342,6 +365,8 @@ export async function POST(req: NextRequest) {
       senderPhone: canonicalPhone,
       message: messageText,
       context: {
+        enableTools: true,
+        nowIso: new Date().toISOString(),
         companyName: cfg?.company_name ?? "",
         servicesSummary: cfg?.services_summary ?? "",
         businessHours: cfg?.business_hours ?? {},
@@ -351,17 +376,83 @@ export async function POST(req: NextRequest) {
         toneOfVoice: cfg?.tone_of_voice ?? "cordial e objetivo",
         greetingMessage: cfg?.greeting_message ?? "",
         memories: memRes.rows,
+        contactMemories: contactMemRes.rows,
+        upcomingAppointments: upcomingApptRes.rows.map((a) => ({
+          title: a.title,
+          startsAt: new Date(a.starts_at).toISOString(),
+          endsAt: new Date(a.ends_at).toISOString(),
+          status: a.status,
+        })),
         recentHistory,
       },
     });
 
-    const sent = await adapter.sendText(sessionName, canonicalPhone, aiResult.reply);
+    const execResult = await executeAgentActions(
+      pool,
+      {
+        tenantId: ctx.tenant_id,
+        contactId,
+        conversationId,
+        contactPhone: canonicalPhone,
+        contactName: extracted.displayName || canonicalPhone,
+      },
+      aiResult.actions ?? [],
+    );
+
+    const finalReply = execResult.appointmentConflict
+      ? `${aiResult.reply}\n\nObs.: esse horário já estava reservado na agenda. Qual outro dia ou horário fica melhor para você?`.trim()
+      : aiResult.reply;
+
+    const sent = await adapter.sendText(sessionName, canonicalPhone, finalReply);
 
     await pool.query(
       `INSERT INTO messages (tenant_id, conversation_id, sender_type, body, external_id)
        VALUES ($1, $2, 'ai', $3, $4)`,
-      [ctx.tenant_id, conversationId, aiResult.reply, sent.externalId],
+      [ctx.tenant_id, conversationId, finalReply, sent.externalId],
     );
+
+    if (!execResult.reportUpdated) {
+      const reportMsgs = [
+        ...histRes.rows.slice().reverse(),
+        { sender_type: "ai", body: finalReply },
+      ];
+      const heuristic = generateConversationReportHeuristic(
+        reportMsgs,
+        extracted.displayName || canonicalPhone,
+      );
+      await pool.query(
+        `INSERT INTO conversation_reports (
+           tenant_id, conversation_id, contact_id, summary, customer_intent, sentiment, outcome, next_action, message_count, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+         ON CONFLICT (conversation_id) DO UPDATE SET
+           summary = EXCLUDED.summary,
+           customer_intent = EXCLUDED.customer_intent,
+           sentiment = EXCLUDED.sentiment,
+           outcome = EXCLUDED.outcome,
+           next_action = EXCLUDED.next_action,
+           message_count = EXCLUDED.message_count,
+           updated_at = now()`,
+        [
+          ctx.tenant_id,
+          conversationId,
+          contactId,
+          heuristic.summary,
+          heuristic.customer_intent,
+          heuristic.sentiment,
+          heuristic.outcome,
+          heuristic.next_action,
+          reportMsgs.length,
+        ],
+      );
+      await pool.query(
+        `UPDATE contacts
+         SET interest = CASE WHEN interest = '' THEN $3 ELSE interest END
+         WHERE id = $1 AND tenant_id = $2`,
+        [contactId, ctx.tenant_id, heuristic.customer_intent.slice(0, 160)],
+      );
+    }
+
     await pool.query(
       `INSERT INTO ai_usage_ledger (tenant_id, source, model, prompt_tokens, completion_tokens, tool_calls)
        VALUES ($1, 'whatsapp_agent', $2, $3, $4, $5)`,
@@ -370,11 +461,16 @@ export async function POST(req: NextRequest) {
         aiResult.model ?? "kairos-intelligence",
         aiResult.promptTokens ?? 0,
         aiResult.completionTokens ?? 0,
-        aiResult.toolCalls ?? 0,
+        execResult.executedCount,
       ],
     );
 
-    return NextResponse.json({ ok: true, ai_executed: true });
+    return NextResponse.json({
+      ok: true,
+      ai_executed: true,
+      tools_executed: execResult.executedCount,
+      handoff_triggered: execResult.handoffTriggered,
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Erro ao processar resposta IA / envio WAHA";
     console.error("[webhooks/waha] erro IA/envio:", err);

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Bot,
+  CalendarCheck2,
   Home,
   LogOut,
   MessageSquare,
@@ -14,6 +15,7 @@ import {
 const MAIN_NAV = [
   { href: "/painel", label: "Início", icon: Home },
   { href: "/painel/conversas", label: "Conversas", icon: MessageSquare },
+  { href: "/painel/operacao", label: "Agenda", icon: CalendarCheck2 },
   { href: "/painel/contatos", label: "Contatos", icon: Users },
   { href: "/painel/assistente", label: "Meu Assistente", icon: Bot },
 ];
@@ -139,10 +141,10 @@ export function PainelShell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto max-w-5xl p-4 sm:p-6 lg:p-8">{children}</div>
       </main>
 
-      {/* Barra inferior mobile com exatamente os 4 itens principais */}
+      {/* Barra inferior mobile com os itens principais */}
       <nav
         aria-label="Navegação mobile"
-        className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-4 border-t border-slate-800 bg-[#061229]/95 backdrop-blur-md md:hidden"
+        className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-slate-800 bg-[#061229]/95 backdrop-blur-md md:hidden"
       >
         {MAIN_NAV.map((item) => {
           const Icon = item.icon;

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, RefreshCw, Send, UserCheck } from "lucide-react";
+import { Bot, Brain, FileBarChart2, RefreshCw, Send, UserCheck } from "lucide-react";
 
 interface ConversationRow {
   id: string;
@@ -22,6 +22,22 @@ interface MessageRow {
   created_at: string;
 }
 
+interface ConversationReportData {
+  summary: string;
+  customer_intent: string;
+  sentiment: string;
+  outcome: string;
+  next_action: string;
+  message_count: number;
+}
+
+interface ContactMemoryRow {
+  id: string;
+  category: string;
+  fact_key: string;
+  fact_value: string;
+}
+
 export default function ConversasPage() {
   const router = useRouter();
   const [conversations, setConversations] = useState<ConversationRow[]>([]);
@@ -32,6 +48,10 @@ export default function ConversasPage() {
   const [syncing, setSyncing] = useState(false);
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [report, setReport] = useState<ConversationReportData | null>(null);
+  const [memories, setMemories] = useState<ContactMemoryRow[]>([]);
+  const [showInsights, setShowInsights] = useState(true);
+  const [refreshingReport, setRefreshingReport] = useState(false);
   const selectedIdRef = useRef<string | null>(null);
   const busyRef = useRef(false);
 
@@ -42,6 +62,48 @@ export default function ConversasPage() {
   useEffect(() => {
     busyRef.current = sending || syncing;
   }, [sending, syncing]);
+
+  async function loadConversationInsights(convId: string | null) {
+    if (!convId) {
+      setReport(null);
+      setMemories([]);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/painel/conversas/${convId}/report`);
+      if (res.ok) {
+        const json = (await res.json()) as {
+          report: ConversationReportData | null;
+          memories: ContactMemoryRow[];
+        };
+        setReport(json.report ?? null);
+        setMemories(json.memories ?? []);
+      }
+    } catch {
+      // ignore background insight load error
+    }
+  }
+
+  useEffect(() => {
+    void loadConversationInsights(selectedId);
+  }, [selectedId]);
+
+  async function regenerateReport() {
+    if (!selectedId) return;
+    setRefreshingReport(true);
+    try {
+      const res = await fetch(`/api/painel/conversas/${selectedId}/report`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "regenerate_report" }),
+      });
+      if (res.ok) {
+        await loadConversationInsights(selectedId);
+      }
+    } finally {
+      setRefreshingReport(false);
+    }
+  }
 
   async function loadConversations(
     targetId?: string,
@@ -201,6 +263,15 @@ export default function ConversasPage() {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowInsights((v) => !v)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#040d1e] px-3 py-2 text-xs font-semibold text-cyan-200 hover:border-cyan-400 cursor-pointer transition"
+                    >
+                      <FileBarChart2 className="h-3.5 w-3.5 text-cyan-400" />
+                      {showInsights ? "Ocultar resumo" : "Ver resumo"}
+                    </button>
+
                     {selected.mode === "ai" ? (
                       <button
                         type="button"
@@ -224,6 +295,68 @@ export default function ConversasPage() {
                     )}
                   </div>
                 </div>
+
+                {showInsights && (
+                  <div className="border-b border-slate-800 bg-[#071732] px-4 py-3 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 font-bold text-cyan-300">
+                          <FileBarChart2 className="h-3.5 w-3.5" />
+                          Relatório & Memória
+                        </span>
+                        {report && (
+                          <>
+                            <span className="rounded-full bg-[#2bff4d]/15 px-2 py-0.5 text-[10px] font-bold text-[#2bff4d]">
+                              {report.outcome.replace(/_/g, " ")}
+                            </span>
+                            <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                              Sentimento: {report.sentiment}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={refreshingReport}
+                        onClick={() => void regenerateReport()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/10 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${refreshingReport ? "animate-spin" : ""}`} />
+                        {refreshingReport ? "Gerando..." : "Atualizar relatório"}
+                      </button>
+                    </div>
+
+                    {report ? (
+                      <div className="space-y-1 text-slate-300">
+                        <p>{report.summary}</p>
+                        <p className="text-[11px] text-slate-400">
+                          <strong className="text-slate-300">Intenção:</strong> {report.customer_intent}
+                          {report.next_action ? ` · Próximo passo: ${report.next_action}` : ""}
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-400">
+                        Clique em &ldquo;Atualizar relatório&rdquo; para gerar o resumo inteligente desta conversa.
+                      </p>
+                    )}
+
+                    {memories.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#2bff4d]">
+                          <Brain className="h-3 w-3" /> Memória:
+                        </span>
+                        {memories.slice(0, 6).map((m) => (
+                          <span
+                            key={m.id}
+                            className="rounded-full border border-slate-700 bg-[#040d1e] px-2.5 py-0.5 text-[10px] text-slate-200"
+                          >
+                            {m.fact_key}: {m.fact_value}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#050f23] max-h-[380px]">
                   {messages.length === 0 ? (

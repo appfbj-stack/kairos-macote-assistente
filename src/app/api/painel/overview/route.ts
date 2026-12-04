@@ -18,7 +18,14 @@ export async function GET(req: NextRequest) {
     }
 
     const pool = getPool();
-    const [convCountRes, contactCountRes, recentRes, msgMonthRes, aiMonthRes] = await Promise.all([
+    const [
+      convCountRes,
+      contactCountRes,
+      recentRes,
+      msgMonthRes,
+      aiMonthRes,
+      opsCountRes,
+    ] = await Promise.all([
       pool.query<{ total: string; pending_human: string }>(
         `SELECT COUNT(*)::text AS total,
                 COUNT(*) FILTER (WHERE status = 'pending_human' OR mode = 'human')::text AS pending_human
@@ -73,7 +80,29 @@ export async function GET(req: NextRequest) {
          WHERE tenant_id = $1 AND created_at >= date_trunc('month', now())`,
         [session.tenantId],
       ),
+      pool.query<{
+        appointments_today: string;
+        open_tasks: string;
+        pending_reminders: string;
+        reports_count: string;
+      }>(
+        `SELECT
+           (SELECT COUNT(*) FROM appointments a
+            WHERE a.tenant_id = $1
+              AND a.status IN ('scheduled', 'confirmed')
+              AND a.starts_at >= date_trunc('day', now())
+              AND a.starts_at < date_trunc('day', now()) + interval '1 day')::text AS appointments_today,
+           (SELECT COUNT(*) FROM tasks tk
+            WHERE tk.tenant_id = $1 AND tk.status IN ('open', 'in_progress'))::text AS open_tasks,
+           (SELECT COUNT(*) FROM reminders rm
+            WHERE rm.tenant_id = $1 AND rm.status = 'pending')::text AS pending_reminders,
+           (SELECT COUNT(*) FROM conversation_reports cr
+            WHERE cr.tenant_id = $1)::text AS reports_count`,
+        [session.tenantId],
+      ),
     ]);
+
+    const opsRow = opsCountRes.rows[0];
 
     return NextResponse.json({
       tenantName: ctx.tenantName,
@@ -105,6 +134,12 @@ export async function GET(req: NextRequest) {
         maxTokens: ctx.maxTokensMonth,
         agentRuns: Number(aiMonthRes.rows[0]?.runs ?? 0),
         maxAgentRuns: ctx.maxAgentRunsMonth,
+      },
+      operations: {
+        appointmentsToday: Number(opsRow?.appointments_today ?? 0),
+        openTasks: Number(opsRow?.open_tasks ?? 0),
+        pendingReminders: Number(opsRow?.pending_reminders ?? 0),
+        reportsCount: Number(opsRow?.reports_count ?? 0),
       },
       recentConversations: recentRes.rows,
     });

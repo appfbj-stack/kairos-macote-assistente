@@ -6,7 +6,10 @@ import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowRight,
+  Bell,
   Bot,
+  CalendarCheck2,
+  ClipboardList,
   MessageSquare,
   Smartphone,
   Users,
@@ -42,6 +45,12 @@ interface OverviewData {
     maxTokens: number;
     agentRuns: number;
     maxAgentRuns: number;
+  };
+  operations?: {
+    appointmentsToday: number;
+    openTasks: number;
+    pendingReminders: number;
+    reportsCount: number;
   };
   recentConversations: Array<{
     id: string;
@@ -265,6 +274,53 @@ export default function PainelInicioPage() {
         maxTokens={data.usage.maxTokens}
         planName={data.lifecycle.planName}
       />
+
+      {/* Resumo operacional: Agenda, Tarefas e Lembretes */}
+      <section className="grid gap-4 sm:grid-cols-3">
+        <Link
+          href="/painel/operacao"
+          className="rounded-2xl border border-slate-800 bg-[#081833] p-4 hover:border-[#2bff4d]/50 transition space-y-1.5"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Agendamentos hoje</span>
+            <CalendarCheck2 className="h-4 w-4 text-[#2bff4d]" />
+          </div>
+          <p className="text-2xl font-extrabold text-white">
+            {data.operations?.appointmentsToday ?? 0}
+          </p>
+          <p className="text-[11px] text-slate-400">Abrir Agenda inteligente →</p>
+        </Link>
+
+        <Link
+          href="/painel/operacao"
+          className="rounded-2xl border border-slate-800 bg-[#081833] p-4 hover:border-amber-400/50 transition space-y-1.5"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Tarefas abertas</span>
+            <ClipboardList className="h-4 w-4 text-amber-300" />
+          </div>
+          <p className="text-2xl font-extrabold text-white">
+            {data.operations?.openTasks ?? 0}
+          </p>
+          <p className="text-[11px] text-slate-400">Gerenciar tarefas →</p>
+        </Link>
+
+        <Link
+          href="/painel/operacao"
+          className="rounded-2xl border border-slate-800 bg-[#081833] p-4 hover:border-cyan-400/50 transition space-y-1.5"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Lembretes pendentes</span>
+            <Bell className="h-4 w-4 text-cyan-400" />
+          </div>
+          <p className="text-2xl font-extrabold text-white">
+            {data.operations?.pendingReminders ?? 0}
+          </p>
+          <p className="text-[11px] text-slate-400">
+            {data.operations?.reportsCount ?? 0} relatório(s) de conversa
+          </p>
+        </Link>
+      </section>
 
       {/* Últimas conversas */}
       <section className="rounded-3xl border border-slate-800 bg-[#081833] p-5 sm:p-6 space-y-4">

@@ -73,6 +73,7 @@ const chatSchema = z.object({
       "commercial",
       "faq",
       "tone",
+      "task",
     ])
     .optional(),
 });
@@ -283,9 +284,19 @@ export async function POST(req: NextRequest) {
                       ? "tone"
                       : lower.includes("preço") || lower.includes("preco") || lower.includes("endereço") || lower.includes("pix") || lower.includes("comercial")
                         ? "commercial"
-                        : "faq";
+                        : lower.includes("tarefa") || lower.includes("lembrar de") || lower.includes("pendência") || lower.includes("pendencia")
+                          ? "task"
+                          : "faq";
 
-      if (detectedTopic === "hours") {
+      if (detectedTopic === "task") {
+        await pool.query(
+          `INSERT INTO tasks (tenant_id, title, description, priority, status, created_by)
+           VALUES ($1, $2, 'Criada pelo chat de configuração com o KAIROS.', 'medium', 'open', 'human')`,
+          [session.tenantId, userMessage.slice(0, 180)],
+        );
+        updatedField = "tasks";
+        reply = `Tarefa registrada na aba Agenda e Tarefas: "${userMessage}".`;
+      } else if (detectedTopic === "hours") {
         await pool.query(
           "UPDATE assistant_configs SET business_hours = $2::jsonb, updated_at = now() WHERE tenant_id = $1",
           [session.tenantId, JSON.stringify({ texto: userMessage })],

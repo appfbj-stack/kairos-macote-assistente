@@ -40,7 +40,7 @@ export const DEFAULT_PLANS_CATALOG: PlanCatalogItem[] = [
     priceCents: 9700,
     priceLabel: "R$ 97",
     maxMessagesMonth: 1500,
-    maxTokensMonth: 750000,
+    maxTokensMonth: 1500000,
     maxAgentRunsMonth: 1500,
     maxToolCallsMonth: 3000,
     maxWhatsappSessions: 1,
