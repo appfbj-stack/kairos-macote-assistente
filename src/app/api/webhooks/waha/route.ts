@@ -9,6 +9,11 @@ import {
 import { evaluateTenantAccess, type TenantLifecycleStatus } from "@/lib/lifecycle";
 import { checkTenantAiQuota } from "@/lib/usage/guard";
 import {
+  detectWahaAudioMedia,
+  synthesizeSpeechBuffer,
+  transcribeAudioBuffer,
+} from "@/lib/voice/audio-provider";
+import {
   extractWahaPayloadPhone,
   getBrazilPhoneVariants,
   type WhatsAppSessionState,
@@ -94,6 +99,7 @@ export async function POST(req: NextRequest) {
   const sessionRes = await pool.query<{
     tenant_id: string;
     auto_reply_enabled: boolean;
+    voice_reply_enabled: boolean;
     tenant_status: TenantLifecycleStatus;
     trial_starts_at: Date;
     trial_ends_at: Date;
@@ -105,6 +111,7 @@ export async function POST(req: NextRequest) {
     max_tool_calls_month: number;
   }>(
     `SELECT ws.tenant_id, ws.auto_reply_enabled,
+            COALESCE(ws.voice_reply_enabled, false) AS voice_reply_enabled,
             t.status AS tenant_status, t.trial_starts_at, t.trial_ends_at, t.trial_day8_notified_at,
             s.status AS subscription_status,
             COALESCE(p.max_messages_month, 1500) AS max_messages_month,
@@ -148,9 +155,38 @@ export async function POST(req: NextRequest) {
   if (!resolvedPhone && extracted.lid) {
     resolvedPhone = await adapter.resolveLidToPhone(sessionName, extracted.lid);
   }
-  const messageText = extracted.text.trim();
+  let messageText = extracted.text.trim();
+  let storedInboundBody = messageText;
+  let wasInboundAudio = false;
+  let audioTranscriptionUnavailable = false;
 
-  if (!resolvedPhone || !messageText) {
+  if (!fromMe && !messageText && resolvedPhone) {
+    const audioInfo = detectWahaAudioMedia(body.payload);
+    if (audioInfo.isAudio) {
+      const downloaded = audioInfo.mediaUrl
+        ? await adapter.downloadMedia(audioInfo.mediaUrl)
+        : null;
+      if (downloaded) {
+        const stt = await transcribeAudioBuffer(
+          downloaded.buffer,
+          audioInfo.mimetype || downloaded.mimetype,
+        );
+        if (stt.ok) {
+          wasInboundAudio = true;
+          messageText = stt.text;
+          storedInboundBody = `[Áudio transcrito]: ${stt.text}`;
+        } else {
+          audioTranscriptionUnavailable = true;
+          storedInboundBody = "[Áudio recebido]";
+        }
+      } else {
+        audioTranscriptionUnavailable = true;
+        storedInboundBody = "[Áudio recebido]";
+      }
+    }
+  }
+
+  if (!resolvedPhone || (!messageText && !audioTranscriptionUnavailable)) {
     console.info("[webhooks/waha] ignored message", {
       sessionName,
       event: body.event,
@@ -230,7 +266,7 @@ export async function POST(req: NextRequest) {
      VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT DO NOTHING
      RETURNING id`,
-    [ctx.tenant_id, conversationId, fromMe ? "human" : "customer", messageText, externalId],
+    [ctx.tenant_id, conversationId, fromMe ? "human" : "customer", storedInboundBody, externalId],
   );
   if (msgInsert.rows.length === 0) {
     return NextResponse.json({ ok: true, duplicate: true });
@@ -255,6 +291,22 @@ export async function POST(req: NextRequest) {
       ai_executed: false,
       reason: !access.aiAllowed ? access.effectiveStatus : convMode === "human" ? "manual_mode" : "auto_reply_paused",
     });
+  }
+
+  if (audioTranscriptionUnavailable) {
+    const fallbackAudioReply =
+      "Recebi seu áudio! Para eu te atender mais rápido agora, pode me escrever em texto rapidinho o que você precisa?";
+    try {
+      const sentFallback = await adapter.sendText(sessionName, canonicalPhone, fallbackAudioReply);
+      await pool.query(
+        `INSERT INTO messages (tenant_id, conversation_id, sender_type, body, external_id)
+         VALUES ($1, $2, 'ai', $3, $4)`,
+        [ctx.tenant_id, conversationId, fallbackAudioReply, sentFallback.externalId],
+      );
+    } catch (fallbackErr) {
+      console.warn("[webhooks/waha] erro ao enviar fallback de áudio:", fallbackErr);
+    }
+    return NextResponse.json({ ok: true, ai_executed: false, reason: "audio_stt_unavailable" });
   }
 
   // Gate 2: Controle de consumo mensal de IA por plano.
@@ -403,12 +455,29 @@ export async function POST(req: NextRequest) {
       ? `${aiResult.reply}\n\nObs.: esse horário já estava reservado na agenda. Qual outro dia ou horário fica melhor para você?`.trim()
       : aiResult.reply;
 
-    const sent = await adapter.sendText(sessionName, canonicalPhone, finalReply);
+    let sent: { externalId: string | null } | null = null;
+    let replyStoredBody = finalReply;
+
+    if (ctx.voice_reply_enabled && wasInboundAudio) {
+      const synth = await synthesizeSpeechBuffer(finalReply);
+      if (synth.ok) {
+        try {
+          sent = await adapter.sendVoice(sessionName, canonicalPhone, synth.buffer, synth.mimetype);
+          replyStoredBody = `[Áudio enviado]: ${finalReply}`;
+        } catch (voiceErr) {
+          console.warn("[webhooks/waha] fallback para texto após falha no sendVoice:", voiceErr);
+        }
+      }
+    }
+
+    if (!sent) {
+      sent = await adapter.sendText(sessionName, canonicalPhone, finalReply);
+    }
 
     await pool.query(
       `INSERT INTO messages (tenant_id, conversation_id, sender_type, body, external_id)
        VALUES ($1, $2, 'ai', $3, $4)`,
-      [ctx.tenant_id, conversationId, finalReply, sent.externalId],
+      [ctx.tenant_id, conversationId, replyStoredBody, sent.externalId],
     );
 
     if (!execResult.reportUpdated) {

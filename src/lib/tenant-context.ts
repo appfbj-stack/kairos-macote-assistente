@@ -27,6 +27,7 @@ export interface TenantRuntimeContext {
   whatsappSessionName: string | null;
   whatsappPhone: string | null;
   autoReplyEnabled: boolean;
+  voiceReplyEnabled: boolean;
   access: TenantAccessEvaluation;
 }
 
@@ -57,6 +58,7 @@ export async function loadTenantRuntimeContext(
     whatsapp_session_name: string | null;
     whatsapp_phone: string | null;
     auto_reply_enabled: boolean | null;
+    voice_reply_enabled: boolean | null;
   }>(
     `SELECT t.id AS tenant_id,
             t.name AS tenant_name,
@@ -78,7 +80,8 @@ export async function loadTenantRuntimeContext(
             ws.status AS whatsapp_status,
             ws.session_name AS whatsapp_session_name,
             ws.phone_number AS whatsapp_phone,
-            ws.auto_reply_enabled
+            ws.auto_reply_enabled,
+            COALESCE(ws.voice_reply_enabled, false) AS voice_reply_enabled
      FROM tenants t
      JOIN tenant_members tm ON tm.tenant_id = t.id AND tm.user_id = $2
      JOIN users u ON u.id = tm.user_id
@@ -134,6 +137,7 @@ export async function loadTenantRuntimeContext(
     whatsappSessionName: row.whatsapp_session_name,
     whatsappPhone: row.whatsapp_phone,
     autoReplyEnabled: row.auto_reply_enabled ?? true,
+    voiceReplyEnabled: row.voice_reply_enabled ?? false,
     access,
   };
 }

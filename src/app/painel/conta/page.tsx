@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Smartphone,
   Unplug,
+  Volume2,
 } from "lucide-react";
 import { formatCurrencyBRL } from "@/lib/plans-catalog";
 import { UsageMeter } from "@/components/painel/UsageMeter";
@@ -21,6 +22,8 @@ interface WhatsAppData {
   phoneNumber: string | null;
   qrBase64?: string | null;
   autoReplyEnabled: boolean;
+  voiceReplyEnabled?: boolean;
+  voiceCapabilities?: { sttConfigured: boolean; ttsConfigured: boolean };
   whatsappAllowed: boolean;
 }
 
@@ -110,7 +113,7 @@ export default function ContaPage() {
   }, [wa?.status]);
 
   async function handleWaAction(
-    action: "connect" | "refresh_qr" | "disconnect" | "sync" | "toggle_auto_reply",
+    action: "connect" | "refresh_qr" | "disconnect" | "sync" | "toggle_auto_reply" | "toggle_voice_reply",
     enabled?: boolean,
   ) {
     if (action === "sync") setSyncing(true);
@@ -122,7 +125,9 @@ export default function ContaPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
-          action === "toggle_auto_reply" ? { action, enabled } : { action },
+          action === "toggle_auto_reply" || action === "toggle_voice_reply"
+            ? { action, enabled }
+            : { action },
         ),
       });
       const json = await res.json();
@@ -202,6 +207,18 @@ export default function ContaPage() {
                 </span>
                 {wa?.phoneNumber ? ` · ${wa.phoneNumber}` : ""}
               </p>
+              {wa?.voiceCapabilities && (
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Áudios no WhatsApp:{" "}
+                  {wa.voiceCapabilities.sttConfigured
+                    ? "Transcrição automática pronta"
+                    : "Aguardando chave Gemini/OpenAI no ambiente"}{" "}
+                  ·{" "}
+                  {wa.voiceCapabilities.ttsConfigured
+                    ? "Síntese de voz disponível"
+                    : "Sem síntese configurada"}
+                </p>
+              )}
             </div>
           </div>
 
@@ -247,6 +264,22 @@ export default function ContaPage() {
                   Reativar IA
                 </>
               )}
+            </button>
+
+            <button
+              type="button"
+              disabled={waBusy}
+              onClick={() =>
+                void handleWaAction("toggle_voice_reply", !(wa?.voiceReplyEnabled ?? false))
+              }
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold cursor-pointer ${
+                wa?.voiceReplyEnabled
+                  ? "border-[#2bff4d]/50 bg-[#2bff4d]/10 text-[#2bff4d]"
+                  : "border-slate-700 bg-[#040d1e] text-slate-300 hover:border-cyan-400"
+              }`}
+            >
+              <Volume2 className="h-4 w-4" />
+              {wa?.voiceReplyEnabled ? "Áudio por voz: Ligado" : "Responder áudios com voz"}
             </button>
 
             {wa?.status === "connected" && (

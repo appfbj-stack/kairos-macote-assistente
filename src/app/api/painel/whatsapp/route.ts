@@ -3,6 +3,7 @@ import { z } from "zod";
 import { readSessionFromRequest } from "@/lib/auth/session";
 import { getPool } from "@/lib/db";
 import { loadTenantRuntimeContext } from "@/lib/tenant-context";
+import { getVoiceCapabilities } from "@/lib/voice/audio-provider";
 import { buildTenantSessionName } from "@/lib/whatsapp/adapter";
 import { WahaGowsAdapter } from "@/lib/whatsapp/waha-gows";
 import { syncTenantWhatsAppData } from "@/lib/whatsapp/sync";
@@ -15,6 +16,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("sync") }),
   z.object({ action: z.literal("disconnect") }),
   z.object({ action: z.literal("toggle_auto_reply"), enabled: z.boolean() }),
+  z.object({ action: z.literal("toggle_voice_reply"), enabled: z.boolean() }),
 ]);
 
 export async function GET(req: NextRequest) {
@@ -76,6 +78,8 @@ export async function GET(req: NextRequest) {
       phoneNumber,
       qrBase64,
       autoReplyEnabled: ctx.autoReplyEnabled,
+      voiceReplyEnabled: ctx.voiceReplyEnabled,
+      voiceCapabilities: getVoiceCapabilities(),
       whatsappAllowed: ctx.access.whatsappAllowed,
       billingOnly: ctx.access.billingOnly,
     });
@@ -120,6 +124,14 @@ export async function POST(req: NextRequest) {
         [session.tenantId, payload.enabled],
       );
       return NextResponse.json({ ok: true, autoReplyEnabled: payload.enabled });
+    }
+
+    if (payload.action === "toggle_voice_reply") {
+      await pool.query(
+        "UPDATE whatsapp_sessions SET voice_reply_enabled = $2, updated_at = now() WHERE tenant_id = $1",
+        [session.tenantId, payload.enabled],
+      );
+      return NextResponse.json({ ok: true, voiceReplyEnabled: payload.enabled });
     }
 
     if (payload.action === "disconnect") {

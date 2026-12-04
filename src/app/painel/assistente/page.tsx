@@ -1,8 +1,32 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, ChevronUp, Send, Sparkles } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Mic,
+  MicOff,
+  Send,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+
+interface BrowserSpeechRecognitionEvent {
+  results: ArrayLike<ArrayLike<{ transcript?: string }> & { isFinal?: boolean }>;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
 
 interface AssistantConfig {
   company_name: string;
@@ -28,6 +52,7 @@ const QUICK_TOPICS = [
   { label: "Perguntas aos clientes", topic: "questions" as const, hint: "Perguntar qual serviço e bairro..." },
   { label: "Quando encaminhar", topic: "handoff" as const, hint: "Encaminhar para mim quando..." },
   { label: "Tom de voz", topic: "tone" as const, hint: "Tom de voz simpático e direto" },
+  { label: "Criar tarefa", topic: "task" as const, hint: "Criar tarefa: " },
 ];
 
 export default function MeuAssistentePage() {
@@ -43,7 +68,54 @@ export default function MeuAssistentePage() {
   const [sending, setSending] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
 
+  // Voz no painel (Web Speech API - custo zero de API)
+  const [speechSupported, setSpeechSupported] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const selectedTopicRef = useRef<string>("auto");
+  const sendMessageRef = useRef<(text: string) => Promise<void>>(async () => {});
+
   useEffect(() => {
+    selectedTopicRef.current = selectedTopic;
+  }, [selectedTopic]);
+
+  function speakText(text: string) {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const clean = text.replace(/\s+/g, " ").trim();
+    if (!clean) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(clean);
+    utterance.lang = "pt-BR";
+    const ptVoice = window.speechSynthesis
+      .getVoices()
+      .find((v) => v.lang.toLowerCase().startsWith("pt-br") || v.lang.toLowerCase().startsWith("pt"));
+    if (ptVoice) utterance.voice = ptVoice;
+    utterance.rate = 1.03;
+    utterance.onstart = () => setSpeaking(true);
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    window.speechSynthesis.speak(utterance);
+  }
+
+  function stopSpeaking() {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeaking(false);
+  }
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const win = window as unknown as {
+        SpeechRecognition?: new () => BrowserSpeechRecognition;
+        webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+      };
+      setSpeechSupported(Boolean(win.SpeechRecognition || win.webkitSpeechRecognition));
+    }
+
     let active = true;
     async function load() {
       try {
@@ -66,14 +138,22 @@ export default function MeuAssistentePage() {
     void load();
     return () => {
       active = false;
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore cleanup stop error
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
     };
   }, [router]);
 
-  async function handleSend(e: React.FormEvent) {
-    e.preventDefault();
-    const clean = input.trim();
+  async function sendMessage(rawText: string) {
+    const clean = rawText.trim();
     if (!clean || sending) return;
 
+    stopSpeaking();
     setMessages((prev) => [...prev, { role: "user", text: clean }]);
     setInput("");
     setSending(true);
@@ -83,14 +163,13 @@ export default function MeuAssistentePage() {
       const res = await fetch("/api/painel/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: clean, topic: selectedTopic }),
+        body: JSON.stringify({ message: clean, topic: selectedTopicRef.current }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setMessages((prev) => [
-          ...prev,
-          { role: "kairos", text: "Ops, não consegui salvar agora. Tente novamente." },
-        ]);
+        const errText = "Ops, não consegui salvar agora. Tente novamente.";
+        setMessages((prev) => [...prev, { role: "kairos", text: errText }]);
+        if (voiceOutputEnabled) speakText(errText);
         return;
       }
 
@@ -100,8 +179,85 @@ export default function MeuAssistentePage() {
       setStepIndex(Number(data.stepIndex ?? 0));
       setSelectedTopic("auto");
       setCelebrating(true);
+      if (voiceOutputEnabled && data.reply) {
+        speakText(String(data.reply));
+      }
     } finally {
       setSending(false);
+    }
+  }
+
+  sendMessageRef.current = sendMessage;
+
+  async function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    await sendMessage(input);
+  }
+
+  function toggleMicrophone() {
+    setVoiceNotice(null);
+    if (listening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore stop error
+      }
+      setListening(false);
+      return;
+    }
+
+    if (typeof window === "undefined") return;
+    const win = window as unknown as {
+      SpeechRecognition?: new () => BrowserSpeechRecognition;
+      webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+    };
+    const RecCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!RecCtor) {
+      setVoiceNotice("Seu navegador não suporta ditado por microfone. Digite normalmente.");
+      return;
+    }
+
+    stopSpeaking();
+    const recognition = new RecCtor();
+    recognition.lang = "pt-BR";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+
+    let finalTranscript = "";
+    recognition.onresult = (event) => {
+      let combined = "";
+      let isFinal = false;
+      for (let i = 0; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        const part = res?.[0]?.transcript ?? "";
+        combined += part;
+        if (res?.isFinal) isFinal = true;
+      }
+      setInput(combined);
+      if (isFinal) {
+        finalTranscript = combined.trim();
+      }
+    };
+
+    recognition.onerror = () => {
+      setListening(false);
+      setVoiceNotice("Não consegui captar o microfone. Verifique a permissão do navegador.");
+    };
+
+    recognition.onend = () => {
+      setListening(false);
+      if (finalTranscript) {
+        void sendMessageRef.current(finalTranscript);
+      }
+    };
+
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      setVoiceNotice("Não foi possível iniciar o microfone neste navegador.");
     }
   }
 
@@ -139,15 +295,51 @@ export default function MeuAssistentePage() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowSummary((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#040d1e] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-cyan-400/50 cursor-pointer shrink-0"
-        >
-          {showSummary ? "Ocultar resumo" : "Ver resumo salvo"}
-          {showSummary ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {speaking && (
+            <button
+              type="button"
+              onClick={stopSpeaking}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-400/15 px-3 py-2 text-xs font-bold text-amber-200 cursor-pointer"
+            >
+              <VolumeX className="h-3.5 w-3.5" />
+              Parar voz
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !voiceOutputEnabled;
+              setVoiceOutputEnabled(next);
+              if (!next) stopSpeaking();
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer ${
+              voiceOutputEnabled
+                ? "border-[#2bff4d]/50 bg-[#2bff4d]/10 text-[#2bff4d]"
+                : "border-slate-700 bg-[#040d1e] text-slate-300"
+            }`}
+          >
+            {voiceOutputEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+            {voiceOutputEnabled ? "Voz do KAIROS: Ligada" : "Voz do KAIROS: Desligada"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSummary((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#040d1e] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-cyan-400/50 cursor-pointer"
+          >
+            {showSummary ? "Ocultar resumo" : "Ver resumo salvo"}
+            {showSummary ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+        </div>
       </div>
+
+      {voiceNotice && (
+        <div className="rounded-2xl border border-amber-400/40 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-100">
+          {voiceNotice}
+        </div>
+      )}
 
       {showSummary && config && (
         <div className="rounded-2xl border border-cyan-500/30 bg-[#06152c] p-4 grid gap-3 sm:grid-cols-2 text-xs">
@@ -200,7 +392,18 @@ export default function MeuAssistentePage() {
                       : "bg-[#132645] text-slate-100 border border-slate-700/70 rounded-bl-sm"
                   }`}
                 >
-                  {m.text}
+                  <p>{m.text}</p>
+                  {m.role === "kairos" && (
+                    <button
+                      type="button"
+                      onClick={() => speakText(m.text)}
+                      title="Ouvir resposta"
+                      className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-cyan-300 hover:text-white cursor-pointer"
+                    >
+                      <Volume2 className="h-3 w-3" />
+                      Ouvir
+                    </button>
+                  )}
                 </div>
               </div>
             ))
@@ -242,15 +445,35 @@ export default function MeuAssistentePage() {
           onSubmit={handleSend}
           className="flex items-center gap-2 border-t border-slate-800 bg-[#0b1f40] p-3"
         >
+          {speechSupported && (
+            <button
+              type="button"
+              disabled={loading || sending}
+              onClick={toggleMicrophone}
+              title={listening ? "Parar gravação" : "Falar com o KAIROS por voz"}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-3 text-xs font-extrabold cursor-pointer transition shrink-0 ${
+                listening
+                  ? "bg-rose-500 text-white animate-pulse"
+                  : "border border-cyan-400/50 bg-[#040d1e] text-cyan-200 hover:bg-cyan-500/15"
+              }`}
+            >
+              {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              <span className="hidden sm:inline">
+                {listening ? "Ouvindo você..." : "Falar"}
+              </span>
+            </button>
+          )}
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             disabled={loading || sending}
             placeholder={
-              onboardingCompleted
-                ? "Ex.: Alterar horário para seg a sex 08h às 18h..."
-                : "Digite sua resposta para o KAIROS..."
+              listening
+                ? "Ouvindo você... fale agora!"
+                : onboardingCompleted
+                  ? "Ex.: Alterar horário para seg a sex 08h às 18h..."
+                  : "Digite sua resposta para o KAIROS..."
             }
             className="flex-1 rounded-xl border border-slate-700 bg-[#040d1e] px-4 py-3 text-sm text-white placeholder:text-slate-500 focus:border-[#2bff4d] focus:outline-none"
           />

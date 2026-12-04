@@ -408,7 +408,7 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
     text: string,
   ): Promise<{ externalId: string | null }> {
     const chatId = await this.resolveOutgoingChatId(sessionName, toPhone);
-    let res = await this.fetchFn(`${this.baseUrl}/api/sendText`, {
+    const res = await this.fetchFn(`${this.baseUrl}/api/sendText`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify({ session: sessionName, chatId, text }),
@@ -437,6 +437,105 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
       }
 
       throw new Error(`WAHA GOWS sendText falhou (${res.status}): ${errBody.slice(0, 300)}`);
+    }
+
+    const json = await res.json().catch(() => ({}));
+    return { externalId: extractMessageExternalId(json) };
+  }
+
+  /**
+   * Baixa mídia exclusivamente do host WAHA configurado (protegido contra SSRF).
+   */
+  async downloadMedia(
+    mediaUrl: string,
+  ): Promise<{ buffer: Buffer; mimetype: string } | null> {
+    if (!this.baseUrl || !this.apiKey || !mediaUrl) return null;
+
+    let resolvedUrl: string;
+    try {
+      if (mediaUrl.startsWith("/")) {
+        resolvedUrl = `${this.baseUrl}${mediaUrl}`;
+      } else {
+        const parsed = new URL(mediaUrl);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          return null;
+        }
+        const baseParsed = new URL(this.baseUrl);
+        const allowedHosts = new Set([
+          baseParsed.hostname.toLowerCase(),
+          "localhost",
+          "127.0.0.1",
+          "kairos-assistente-waha",
+        ]);
+        if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
+          return null;
+        }
+        resolvedUrl = `${this.baseUrl}${parsed.pathname}${parsed.search}`;
+      }
+    } catch {
+      return null;
+    }
+
+    try {
+      const res = await this.fetchFn(resolvedUrl, {
+        headers: { "X-Api-Key": this.apiKey },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) return null;
+
+      const arr = await res.arrayBuffer();
+      if (arr.byteLength === 0 || arr.byteLength > 10 * 1024 * 1024) {
+        return null;
+      }
+
+      const mimetype = res.headers.get("content-type") ?? "audio/ogg";
+      return {
+        buffer: Buffer.from(arr),
+        mimetype,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async sendVoice(
+    sessionName: string,
+    toPhone: string,
+    audioBuffer: Buffer,
+    mimetype: string,
+  ): Promise<{ externalId: string | null }> {
+    const chatId = await this.resolveOutgoingChatId(sessionName, toPhone);
+    const filename = mimetype.includes("ogg") ? "kairos.ogg" : "kairos.mp3";
+    const filePayload = {
+      mimetype,
+      filename,
+      data: audioBuffer.toString("base64"),
+    };
+
+    const res = await this.fetchFn(`${this.baseUrl}/api/sendVoice`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify({ session: sessionName, chatId, file: filePayload }),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      if (
+        chatId.endsWith("@c.us") &&
+        (res.status === 400 || res.status === 404 || res.status === 422 || res.status === 500)
+      ) {
+        const altChatId = chatId.replace(/@c\.us$/, "@s.whatsapp.net");
+        const retryRes = await this.fetchFn(`${this.baseUrl}/api/sendVoice`, {
+          method: "POST",
+          headers: this.headers(),
+          body: JSON.stringify({ session: sessionName, chatId: altChatId, file: filePayload }),
+        });
+        if (retryRes.ok) {
+          const retryJson = await retryRes.json().catch(() => ({}));
+          return { externalId: extractMessageExternalId(retryJson) };
+        }
+      }
+      throw new Error(`WAHA GOWS sendVoice falhou (${res.status}): ${errBody.slice(0, 300)}`);
     }
 
     const json = await res.json().catch(() => ({}));

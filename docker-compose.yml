@@ -69,6 +69,9 @@ services:
       MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
       MINIMAX_BASE_URL: ${MINIMAX_BASE_URL:-https://api.minimax.io/v1}
       MINIMAX_MODEL: ${MINIMAX_MODEL:-MiniMax-M3.1-Flash}
+      MINIMAX_VOICE_ID: ${MINIMAX_VOICE_ID:-Portuguese_CalmWoman}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       SIMULATOR_MAX_MESSAGES_PER_IP: ${SIMULATOR_MAX_MESSAGES_PER_IP:-10}
     healthcheck:
       test:
