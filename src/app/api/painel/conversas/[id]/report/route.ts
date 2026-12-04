@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { readSessionFromRequest } from "@/lib/auth/session";
 import { getPool } from "@/lib/db";
-import { callKairosIntelligence } from "@/lib/intelligence/client";
+import {
+  callKairosIntelligence,
+  hasAnyIntelligenceProvider,
+} from "@/lib/intelligence/client";
 import {
   generateConversationReportHeuristic,
   REPORT_OUTCOMES,
@@ -165,10 +168,7 @@ export async function POST(
       conv.contact_name || conv.contact_phone,
     );
 
-    if (
-      msgRes.rows.length > 0 &&
-      (process.env.MINIMAX_API_KEY || (process.env.KAIROS_INTELLIGENCE_URL && process.env.INTERNAL_SECRET))
-    ) {
+    if (msgRes.rows.length > 0 && hasAnyIntelligenceProvider()) {
       try {
         const transcript = msgRes.rows
           .map((m) => `${m.sender_type === "customer" ? "Cliente" : "Atendente"}: ${m.body}`)

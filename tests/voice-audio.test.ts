@@ -46,6 +46,7 @@ describe("KAIROS Voice & WhatsApp Audio (Phase 2)", () => {
     const noKey = await transcribeAudioBuffer(buf, "audio/ogg", {
       geminiApiKey: "",
       openaiApiKey: "",
+      openrouterApiKey: "",
     });
     expect(noKey).toEqual({ ok: false, reason: "no_stt_provider_configured" });
 
@@ -61,6 +62,7 @@ describe("KAIROS Voice & WhatsApp Audio (Phase 2)", () => {
     const geminiRes = await transcribeAudioBuffer(buf, "audio/ogg; codecs=opus", {
       geminiApiKey: "gem-test",
       openaiApiKey: "",
+      openrouterApiKey: "",
       fetchImpl: geminiFetch,
     });
     expect(geminiRes).toEqual({
@@ -76,12 +78,45 @@ describe("KAIROS Voice & WhatsApp Audio (Phase 2)", () => {
     const openaiRes = await transcribeAudioBuffer(buf, "audio/ogg", {
       geminiApiKey: "",
       openaiApiKey: "oa-test",
+      openrouterApiKey: "",
       fetchImpl: openaiFetch,
     });
     expect(openaiRes).toEqual({
       ok: true,
       text: "Qual o preço do alinhamento?",
       provider: "openai_whisper",
+    });
+
+    // OpenRouter audio input_audio + automatic failover when Gemini returns 500
+    const failoverSttFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return new Response("quota exceeded", { status: 429 });
+      }
+      expect(url).toBe("https://openrouter.ai/api/v1/chat/completions");
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+        messages?: Array<{ content?: Array<{ type?: string; input_audio?: { format?: string } }> }>;
+      };
+      expect(parsed.messages?.[0]?.content?.[1]?.type).toBe("input_audio");
+      expect(parsed.messages?.[0]?.content?.[1]?.input_audio?.format).toBe("ogg");
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "Transcrição via OpenRouter" } }],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const openrouterRes = await transcribeAudioBuffer(buf, "audio/ogg; codecs=opus", {
+      geminiApiKey: "gem-failing",
+      openaiApiKey: "",
+      openrouterApiKey: "or-stt-key",
+      fetchImpl: failoverSttFetch,
+    });
+    expect(openrouterRes).toEqual({
+      ok: true,
+      text: "Transcrição via OpenRouter",
+      provider: "openrouter_audio",
     });
   });
 

@@ -54,15 +54,27 @@ export function detectWahaAudioMedia(
 export interface SttOptions {
   geminiApiKey?: string;
   openaiApiKey?: string;
+  openrouterApiKey?: string;
+  openrouterBaseUrl?: string;
+  openrouterAudioModel?: string;
   fetchImpl?: typeof fetch;
 }
 
 export type SttResult =
-  | { ok: true; text: string; provider: "gemini" | "openai_whisper" }
+  | { ok: true; text: string; provider: "gemini" | "openai_whisper" | "openrouter_audio" }
   | { ok: false; reason: string };
 
+function mapAudioMimeToFormat(cleanMime: string): "ogg" | "mp3" | "wav" | "m4a" {
+  const lower = cleanMime.toLowerCase();
+  if (lower.includes("mp3") || lower.includes("mpeg")) return "mp3";
+  if (lower.includes("wav")) return "wav";
+  if (lower.includes("m4a") || lower.includes("mp4")) return "m4a";
+  return "ogg";
+}
+
 /**
- * Transcreve áudio de WhatsApp em português usando Gemini Audio ou OpenAI Whisper.
+ * Transcreve áudio de WhatsApp em português usando Gemini Audio, OpenAI Whisper ou OpenRouter
+ * com failover automático entre os provedores configurados.
  */
 export async function transcribeAudioBuffer(
   buffer: Buffer,
@@ -76,6 +88,14 @@ export async function transcribeAudioBuffer(
   const fetchFn = options?.fetchImpl ?? fetch;
   const cleanMime = mimetype.split(";")[0]?.trim() || "audio/ogg";
   const geminiKey = (options?.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
+  const openaiKey = (options?.openaiApiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
+  const openrouterKey = (options?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY ?? "").trim();
+
+  if (!geminiKey && !openaiKey && !openrouterKey) {
+    return { ok: false, reason: "no_stt_provider_configured" };
+  }
+
+  let lastReason = "no_stt_provider_configured";
 
   if (geminiKey) {
     try {
@@ -104,35 +124,31 @@ export async function transcribeAudioBuffer(
           signal: AbortSignal.timeout(25_000),
         },
       );
-      if (!res.ok) {
-        return { ok: false, reason: `gemini_http_${res.status}` };
+      if (res.ok) {
+        const json = (await res.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+        };
+        const text = (json.candidates?.[0]?.content?.parts ?? [])
+          .map((p) => p.text ?? "")
+          .join(" ")
+          .trim();
+        if (text) {
+          return { ok: true, text, provider: "gemini" };
+        }
+        lastReason = "gemini_empty_transcription";
+      } else {
+        lastReason = `gemini_http_${res.status}`;
       }
-      const json = (await res.json()) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-        }>;
-      };
-      const text = (json.candidates?.[0]?.content?.parts ?? [])
-        .map((p) => p.text ?? "")
-        .join(" ")
-        .trim();
-      if (!text) {
-        return { ok: false, reason: "empty_transcription" };
-      }
-      return { ok: true, text, provider: "gemini" };
     } catch (err) {
-      return { ok: false, reason: err instanceof Error ? err.message : "gemini_stt_error" };
+      lastReason = err instanceof Error ? err.message : "gemini_stt_error";
     }
   }
 
-  const openaiKey = (options?.openaiApiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
   if (openaiKey) {
     try {
-      const ext = cleanMime.includes("mp3") || cleanMime.includes("mpeg")
-        ? "mp3"
-        : cleanMime.includes("mp4") || cleanMime.includes("m4a")
-          ? "m4a"
-          : "ogg";
+      const ext = mapAudioMimeToFormat(cleanMime);
       const form = new FormData();
       form.append("file", new Blob([new Uint8Array(buffer)], { type: cleanMime }), `audio.${ext}`);
       form.append("model", "whisper-1");
@@ -144,21 +160,88 @@ export async function transcribeAudioBuffer(
         body: form,
         signal: AbortSignal.timeout(25_000),
       });
-      if (!res.ok) {
-        return { ok: false, reason: `openai_http_${res.status}` };
+      if (res.ok) {
+        const json = (await res.json()) as { text?: string };
+        const text = (json.text ?? "").trim();
+        if (text) {
+          return { ok: true, text, provider: "openai_whisper" };
+        }
+        lastReason = "openai_empty_transcription";
+      } else {
+        lastReason = `openai_http_${res.status}`;
       }
-      const json = (await res.json()) as { text?: string };
-      const text = (json.text ?? "").trim();
-      if (!text) {
-        return { ok: false, reason: "empty_transcription" };
-      }
-      return { ok: true, text, provider: "openai_whisper" };
     } catch (err) {
-      return { ok: false, reason: err instanceof Error ? err.message : "openai_stt_error" };
+      lastReason = err instanceof Error ? err.message : "openai_stt_error";
     }
   }
 
-  return { ok: false, reason: "no_stt_provider_configured" };
+  if (openrouterKey) {
+    try {
+      const openrouterBase = (
+        options?.openrouterBaseUrl ??
+        process.env.OPENROUTER_BASE_URL ??
+        "https://openrouter.ai/api/v1"
+      )
+        .trim()
+        .replace(/\/+$/, "");
+      const openrouterModel = (
+        options?.openrouterAudioModel ??
+        process.env.OPENROUTER_AUDIO_MODEL ??
+        process.env.OPENROUTER_MODEL ??
+        "google/gemini-2.5-flash"
+      ).trim();
+
+      const res = await fetchFn(`${openrouterBase}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${openrouterKey}`,
+          "HTTP-Referer": "https://assistente.kairostecnologia.cloud",
+          "X-Title": "KAIROS Assistente",
+        },
+        body: JSON.stringify({
+          model: openrouterModel,
+          temperature: 0,
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: "Transcreva fielmente em português do Brasil o áudio a seguir. Retorne apenas a transcrição exata, sem comentários ou explicações.",
+                },
+                {
+                  type: "input_audio",
+                  input_audio: {
+                    data: buffer.toString("base64"),
+                    format: mapAudioMimeToFormat(cleanMime),
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(25_000),
+      });
+
+      if (res.ok) {
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const text = (json.choices?.[0]?.message?.content ?? "").trim();
+        if (text) {
+          return { ok: true, text, provider: "openrouter_audio" };
+        }
+        lastReason = "openrouter_empty_transcription";
+      } else {
+        lastReason = `openrouter_http_${res.status}`;
+      }
+    } catch (err) {
+      lastReason = err instanceof Error ? err.message : "openrouter_stt_error";
+    }
+  }
+
+  return { ok: false, reason: lastReason };
 }
 
 export interface TtsOptions {
@@ -173,7 +256,8 @@ export type TtsResult =
   | { ok: false; reason: string };
 
 /**
- * Sintetiza resposta em áudio para envio como mensagem de voz no WhatsApp.
+ * Sintetiza resposta em áudio para envio como mensagem de voz no WhatsApp,
+ * com failover automático entre OpenAI TTS e MiniMax T2A.
  */
 export async function synthesizeSpeechBuffer(
   text: string,
@@ -186,6 +270,13 @@ export async function synthesizeSpeechBuffer(
 
   const fetchFn = options?.fetchImpl ?? fetch;
   const openaiKey = (options?.openaiApiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
+  const minimaxKey = (options?.minimaxApiKey ?? process.env.MINIMAX_API_KEY ?? "").trim();
+
+  if (!openaiKey && !minimaxKey) {
+    return { ok: false, reason: "no_tts_provider_configured" };
+  }
+
+  let lastReason = "no_tts_provider_configured";
 
   if (openaiKey) {
     try {
@@ -203,20 +294,20 @@ export async function synthesizeSpeechBuffer(
         }),
         signal: AbortSignal.timeout(25_000),
       });
-      if (!res.ok) {
-        return { ok: false, reason: `openai_tts_http_${res.status}` };
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 0) {
+          return { ok: true, buffer: buf, mimetype: "audio/ogg; codecs=opus", provider: "openai_tts" };
+        }
+        lastReason = "empty_tts_audio";
+      } else {
+        lastReason = `openai_tts_http_${res.status}`;
       }
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length === 0) {
-        return { ok: false, reason: "empty_tts_audio" };
-      }
-      return { ok: true, buffer: buf, mimetype: "audio/ogg; codecs=opus", provider: "openai_tts" };
     } catch (err) {
-      return { ok: false, reason: err instanceof Error ? err.message : "openai_tts_error" };
+      lastReason = err instanceof Error ? err.message : "openai_tts_error";
     }
   }
 
-  const minimaxKey = (options?.minimaxApiKey ?? process.env.MINIMAX_API_KEY ?? "").trim();
   if (minimaxKey) {
     try {
       const voiceId = (
@@ -250,35 +341,63 @@ export async function synthesizeSpeechBuffer(
         }),
         signal: AbortSignal.timeout(25_000),
       });
-      if (!res.ok) {
-        return { ok: false, reason: `minimax_tts_http_${res.status}` };
+      if (res.ok) {
+        const json = (await res.json()) as {
+          data?: { audio?: string };
+        };
+        const hex = (json.data?.audio ?? "").trim();
+        if (hex && /^[0-9a-fA-F]+$/.test(hex)) {
+          const buf = Buffer.from(hex, "hex");
+          if (buf.length > 0) {
+            return { ok: true, buffer: buf, mimetype: "audio/mpeg", provider: "minimax_t2a" };
+          }
+          lastReason = "empty_minimax_audio";
+        } else {
+          lastReason = "invalid_minimax_audio_hex";
+        }
+      } else {
+        lastReason = `minimax_tts_http_${res.status}`;
       }
-      const json = (await res.json()) as {
-        data?: { audio?: string };
-      };
-      const hex = (json.data?.audio ?? "").trim();
-      if (!hex || !/^[0-9a-fA-F]+$/.test(hex)) {
-        return { ok: false, reason: "invalid_minimax_audio_hex" };
-      }
-      const buf = Buffer.from(hex, "hex");
-      if (buf.length === 0) {
-        return { ok: false, reason: "empty_minimax_audio" };
-      }
-      return { ok: true, buffer: buf, mimetype: "audio/mpeg", provider: "minimax_t2a" };
     } catch (err) {
-      return { ok: false, reason: err instanceof Error ? err.message : "minimax_tts_error" };
+      lastReason = err instanceof Error ? err.message : "minimax_tts_error";
     }
   }
 
-  return { ok: false, reason: "no_tts_provider_configured" };
+  return { ok: false, reason: lastReason };
 }
 
-export function getVoiceCapabilities(): { sttConfigured: boolean; ttsConfigured: boolean } {
-  const hasGemini = Boolean((process.env.GEMINI_API_KEY ?? "").trim());
-  const hasOpenAi = Boolean((process.env.OPENAI_API_KEY ?? "").trim());
+export function getVoiceCapabilities(): {
+  sttConfigured: boolean;
+  ttsConfigured: boolean;
+  chatProviders: string[];
+  sttProviders: string[];
+  ttsProviders: string[];
+} {
   const hasMiniMax = Boolean((process.env.MINIMAX_API_KEY ?? "").trim());
+  const hasOpenRouter = Boolean((process.env.OPENROUTER_API_KEY ?? "").trim());
+  const hasOpenAi = Boolean((process.env.OPENAI_API_KEY ?? "").trim());
+  const hasGemini = Boolean((process.env.GEMINI_API_KEY ?? "").trim());
+
+  const chatProviders: string[] = [];
+  if (hasMiniMax) chatProviders.push("MiniMax");
+  if (hasOpenRouter) chatProviders.push("OpenRouter");
+  if (hasOpenAi) chatProviders.push("OpenAI");
+  if (hasGemini) chatProviders.push("Gemini");
+
+  const sttProviders: string[] = [];
+  if (hasGemini) sttProviders.push("Gemini");
+  if (hasOpenAi) sttProviders.push("OpenAI");
+  if (hasOpenRouter) sttProviders.push("OpenRouter");
+
+  const ttsProviders: string[] = [];
+  if (hasOpenAi) ttsProviders.push("OpenAI");
+  if (hasMiniMax) ttsProviders.push("MiniMax");
+
   return {
-    sttConfigured: hasGemini || hasOpenAi,
-    ttsConfigured: hasOpenAi || hasMiniMax,
+    sttConfigured: sttProviders.length > 0,
+    ttsConfigured: ttsProviders.length > 0,
+    chatProviders,
+    sttProviders,
+    ttsProviders,
   };
 }

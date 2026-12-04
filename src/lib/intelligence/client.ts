@@ -67,13 +67,80 @@ export interface IntelligenceResponse {
   model?: string;
 }
 
+export type DirectChatProvider = "minimax" | "openrouter" | "openai" | "gemini";
+export type ChatProviderPreference = "auto" | DirectChatProvider;
+
 export interface IntelligenceCallOptions {
   baseUrl?: string;
   internalSecret?: string;
+  preferredProvider?: ChatProviderPreference;
   minimaxApiKey?: string;
   minimaxBaseUrl?: string;
   minimaxModel?: string;
+  openrouterApiKey?: string;
+  openrouterBaseUrl?: string;
+  openrouterModel?: string;
+  openaiApiKey?: string;
+  openaiBaseUrl?: string;
+  openaiModel?: string;
+  geminiApiKey?: string;
+  geminiModel?: string;
   fetchImpl?: typeof fetch;
+}
+
+const DEFAULT_PROVIDER_ORDER: DirectChatProvider[] = [
+  "minimax",
+  "openrouter",
+  "openai",
+  "gemini",
+];
+
+function isDirectProviderConfigured(
+  provider: DirectChatProvider,
+  options?: IntelligenceCallOptions,
+): boolean {
+  switch (provider) {
+    case "minimax":
+      return Boolean((options?.minimaxApiKey ?? process.env.MINIMAX_API_KEY ?? "").trim());
+    case "openrouter":
+      return Boolean((options?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY ?? "").trim());
+    case "openai":
+      return Boolean((options?.openaiApiKey ?? process.env.OPENAI_API_KEY ?? "").trim());
+    case "gemini":
+      return Boolean((options?.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "").trim());
+  }
+}
+
+export function getConfiguredChatProviders(
+  options?: IntelligenceCallOptions,
+): DirectChatProvider[] {
+  const configured = DEFAULT_PROVIDER_ORDER.filter((p) =>
+    isDirectProviderConfigured(p, options),
+  );
+  const rawPref = String(
+    options?.preferredProvider ?? process.env.AI_PROVIDER ?? "auto",
+  )
+    .trim()
+    .toLowerCase();
+
+  if (
+    rawPref === "minimax" ||
+    rawPref === "openrouter" ||
+    rawPref === "openai" ||
+    rawPref === "gemini"
+  ) {
+    if (configured.includes(rawPref)) {
+      return [rawPref, ...configured.filter((p) => p !== rawPref)];
+    }
+  }
+  return configured;
+}
+
+export function hasAnyIntelligenceProvider(options?: IntelligenceCallOptions): boolean {
+  const baseUrl = (options?.baseUrl ?? process.env.KAIROS_INTELLIGENCE_URL ?? "").trim();
+  const secret = (options?.internalSecret ?? process.env.INTERNAL_SECRET ?? "").trim();
+  if (baseUrl && secret) return true;
+  return getConfiguredChatProviders(options).length > 0;
 }
 
 function buildMiniMaxSystemPrompt(input: IntelligenceRequest): string {
@@ -151,25 +218,18 @@ function buildMiniMaxSystemPrompt(input: IntelligenceRequest): string {
   return lines.filter(Boolean).join("\n");
 }
 
-async function callMiniMaxDirect(
+async function callOpenAiCompatibleChat(
   input: IntelligenceRequest,
-  apiKey: string,
-  options?: IntelligenceCallOptions,
+  cfg: {
+    providerLabel: string;
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    extraHeaders?: Record<string, string>;
+    fetchImpl?: typeof fetch;
+  },
 ): Promise<IntelligenceResponse> {
-  const baseUrl = (
-    options?.minimaxBaseUrl ??
-    process.env.MINIMAX_BASE_URL ??
-    "https://api.minimax.io/v1"
-  )
-    .trim()
-    .replace(/\/+$/, "");
-  const model = (
-    options?.minimaxModel ??
-    process.env.MINIMAX_MODEL ??
-    "MiniMax-M3.1-Flash"
-  ).trim();
-  const fetchFn = options?.fetchImpl ?? fetch;
-
+  const fetchFn = cfg.fetchImpl ?? fetch;
   const recentHistory = Array.isArray(input.context?.recentHistory)
     ? (input.context.recentHistory as Array<{ role: "user" | "assistant"; content: string }>)
     : [];
@@ -180,14 +240,15 @@ async function callMiniMaxDirect(
     { role: "user", content: input.message },
   ];
 
-  const res = await fetchFn(`${baseUrl}/chat/completions`, {
+  const res = await fetchFn(`${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${cfg.apiKey}`,
+      ...(cfg.extraHeaders ?? {}),
     },
     body: JSON.stringify({
-      model,
+      model: cfg.model,
       temperature: 0.4,
       messages,
     }),
@@ -195,7 +256,7 @@ async function callMiniMaxDirect(
   });
 
   if (!res.ok) {
-    throw new Error(`MiniMax retornou HTTP ${res.status}`);
+    throw new Error(`${cfg.providerLabel} retornou HTTP ${res.status}`);
   }
 
   const data = (await res.json()) as {
@@ -209,9 +270,64 @@ async function callMiniMaxDirect(
   return {
     reply: parsed.reply,
     actions: parsed.actions,
-    model: data.model ?? model,
+    model: data.model ?? cfg.model,
     promptTokens: data.usage?.prompt_tokens ?? 0,
     completionTokens: data.usage?.completion_tokens ?? 0,
+    toolCalls: parsed.actions.length,
+  };
+}
+
+async function callGeminiDirectChat(
+  input: IntelligenceRequest,
+  cfg: { apiKey: string; model: string; fetchImpl?: typeof fetch },
+): Promise<IntelligenceResponse> {
+  const fetchFn = cfg.fetchImpl ?? fetch;
+  const recentHistory = Array.isArray(input.context?.recentHistory)
+    ? (input.context.recentHistory as Array<{ role: "user" | "assistant"; content: string }>)
+    : [];
+
+  const contents = [
+    ...recentHistory.slice(-6).map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.content }],
+    })),
+    { role: "user", parts: [{ text: input.message }] },
+  ];
+
+  const res = await fetchFn(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: buildMiniMaxSystemPrompt(input) }] },
+        contents,
+        generationConfig: { temperature: 0.4 },
+      }),
+      signal: AbortSignal.timeout(25_000),
+    },
+  );
+
+  if (!res.ok) {
+    throw new Error(`Gemini retornou HTTP ${res.status}`);
+  }
+
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+  };
+  const rawReply = (data.candidates?.[0]?.content?.parts ?? [])
+    .map((p) => p.text ?? "")
+    .join(" ")
+    .trim();
+  const parsed = parseStructuredAgentOutput(rawReply);
+
+  return {
+    reply: parsed.reply,
+    actions: parsed.actions,
+    model: cfg.model,
+    promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
+    completionTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
     toolCalls: parsed.actions.length,
   };
 }
@@ -258,12 +374,59 @@ export async function callKairosIntelligence(
     };
   }
 
-  const minimaxKey = (options?.minimaxApiKey ?? process.env.MINIMAX_API_KEY ?? "").trim();
-  if (minimaxKey) {
-    return callMiniMaxDirect(input, minimaxKey, options);
+  const providers = getConfiguredChatProviders(options);
+  if (providers.length === 0) {
+    throw new Error(
+      "Nenhum motor de IA configurado (defina MINIMAX_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY ou GEMINI_API_KEY).",
+    );
   }
 
-  throw new Error(
-    "Nenhum motor de IA configurado (defina MINIMAX_API_KEY ou KAIROS_INTELLIGENCE_URL + INTERNAL_SECRET).",
-  );
+  let lastError: unknown = null;
+  for (const provider of providers) {
+    try {
+      if (provider === "minimax") {
+        return await callOpenAiCompatibleChat(input, {
+          providerLabel: "MiniMax",
+          baseUrl: (options?.minimaxBaseUrl ?? process.env.MINIMAX_BASE_URL ?? "https://api.minimax.io/v1").trim(),
+          apiKey: (options?.minimaxApiKey ?? process.env.MINIMAX_API_KEY ?? "").trim(),
+          model: (options?.minimaxModel ?? process.env.MINIMAX_MODEL ?? "MiniMax-M3.1-Flash").trim(),
+          fetchImpl: options?.fetchImpl,
+        });
+      }
+      if (provider === "openrouter") {
+        return await callOpenAiCompatibleChat(input, {
+          providerLabel: "OpenRouter",
+          baseUrl: (options?.openrouterBaseUrl ?? process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1").trim(),
+          apiKey: (options?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY ?? "").trim(),
+          model: (options?.openrouterModel ?? process.env.OPENROUTER_MODEL ?? "google/gemini-2.5-flash").trim(),
+          extraHeaders: {
+            "HTTP-Referer": "https://assistente.kairostecnologia.cloud",
+            "X-Title": "KAIROS Assistente",
+          },
+          fetchImpl: options?.fetchImpl,
+        });
+      }
+      if (provider === "openai") {
+        return await callOpenAiCompatibleChat(input, {
+          providerLabel: "OpenAI",
+          baseUrl: (options?.openaiBaseUrl ?? process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").trim(),
+          apiKey: (options?.openaiApiKey ?? process.env.OPENAI_API_KEY ?? "").trim(),
+          model: (options?.openaiModel ?? process.env.OPENAI_MODEL ?? "gpt-4o-mini").trim(),
+          fetchImpl: options?.fetchImpl,
+        });
+      }
+      return await callGeminiDirectChat(input, {
+        apiKey: (options?.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "").trim(),
+        model: (options?.geminiModel ?? process.env.GEMINI_MODEL ?? "gemini-2.5-flash").trim(),
+        fetchImpl: options?.fetchImpl,
+      });
+    } catch (err) {
+      lastError = err;
+      console.warn(`[intelligence/client] falha em ${provider}, tentando próximo fallback:`, err);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Todos os provedores de IA falharam.");
 }

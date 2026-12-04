@@ -23,7 +23,13 @@ interface WhatsAppData {
   qrBase64?: string | null;
   autoReplyEnabled: boolean;
   voiceReplyEnabled?: boolean;
-  voiceCapabilities?: { sttConfigured: boolean; ttsConfigured: boolean };
+  voiceCapabilities?: {
+    sttConfigured: boolean;
+    ttsConfigured: boolean;
+    chatProviders?: string[];
+    sttProviders?: string[];
+    ttsProviders?: string[];
+  };
   whatsappAllowed: boolean;
 }
 
@@ -209,13 +215,16 @@ export default function ContaPage() {
               </p>
               {wa?.voiceCapabilities && (
                 <p className="text-[11px] text-slate-400 mt-0.5">
+                  {(wa.voiceCapabilities.chatProviders?.length ?? 0) > 0
+                    ? `IA ativa: ${wa.voiceCapabilities.chatProviders?.join(", ")} · `
+                    : ""}
                   Áudios no WhatsApp:{" "}
                   {wa.voiceCapabilities.sttConfigured
-                    ? "Transcrição automática pronta"
-                    : "Aguardando chave Gemini/OpenAI no ambiente"}{" "}
+                    ? `Transcrição pronta (${wa.voiceCapabilities.sttProviders?.join(", ") || "ativa"})`
+                    : "Aguardando chave Gemini/OpenRouter/OpenAI"}{" "}
                   ·{" "}
                   {wa.voiceCapabilities.ttsConfigured
-                    ? "Síntese de voz disponível"
+                    ? `Voz disponível (${wa.voiceCapabilities.ttsProviders?.join(", ") || "ativa"})`
                     : "Sem síntese configurada"}
                 </p>
               )}

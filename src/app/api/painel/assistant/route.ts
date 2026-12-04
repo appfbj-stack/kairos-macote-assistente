@@ -6,6 +6,7 @@ import { loadTenantRuntimeContext } from "@/lib/tenant-context";
 import {
   assertAgentRoleCanPerform,
   callKairosIntelligence,
+  hasAnyIntelligenceProvider,
   RolePermissionError,
 } from "@/lib/intelligence/client";
 
@@ -358,11 +359,8 @@ export async function POST(req: NextRequest) {
         reply = "Anotei essa informação na memória comercial da sua empresa para usar nas próximas respostas!";
       }
 
-      // Enriquecimento opcional pelo KAIROS Intelligence ou MiniMax quando configurado
-      if (
-        (process.env.KAIROS_INTELLIGENCE_URL && process.env.INTERNAL_SECRET) ||
-        process.env.MINIMAX_API_KEY
-      ) {
+      // Enriquecimento opcional pelo KAIROS Intelligence / provedores configurados
+      if (hasAnyIntelligenceProvider()) {
         try {
           const remote = await callKairosIntelligence({
             tenantId: session.tenantId,

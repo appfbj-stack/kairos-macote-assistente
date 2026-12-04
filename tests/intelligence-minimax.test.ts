@@ -66,4 +66,149 @@ describe("MiniMax + KAIROS Intelligence client", () => {
       assertAgentRoleCanPerform("customer_attendant", "update_config"),
     ).toThrow(RolePermissionError);
   });
+
+  it("suporta OpenRouter, OpenAI, Gemini e failover automático entre provedores", async () => {
+    // 1) OpenRouter direto com HTTP-Referer, X-Title e <kairos_actions>
+    const orFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe("https://openrouter.ai/api/v1/chat/completions");
+      const headers = init?.headers as Record<string, string>;
+      expect(headers["HTTP-Referer"]).toBe("https://assistente.kairostecnologia.cloud");
+      expect(headers["X-Title"]).toBe("KAIROS Assistente");
+      return new Response(
+        JSON.stringify({
+          model: "google/gemini-2.5-flash",
+          choices: [
+            {
+              message: {
+                content:
+                  'Combinado!<kairos_actions>{"actions":[{"type":"create_task","title":"Retornar cliente","priority":"high"}]}</kairos_actions>',
+              },
+            },
+          ],
+          usage: { prompt_tokens: 80, completion_tokens: 15 },
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const orRes = await callKairosIntelligence(
+      {
+        tenantId: "t1",
+        role: "customer_attendant",
+        channel: "whatsapp",
+        message: "Preciso falar com gerente",
+      },
+      {
+        baseUrl: "",
+        internalSecret: "",
+        minimaxApiKey: "",
+        openrouterApiKey: "or-key",
+        openaiApiKey: "",
+        geminiApiKey: "",
+        fetchImpl: orFetch,
+      },
+    );
+    expect(orRes.reply).toBe("Combinado!");
+    expect(orRes.actions).toHaveLength(1);
+    expect(orRes.toolCalls).toBe(1);
+
+    // 2) Gemini direto
+    const gemFetch = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toContain("generativelanguage.googleapis.com");
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "Olá pelo Gemini!" }] } }],
+          usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 6 },
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const gemRes = await callKairosIntelligence(
+      {
+        tenantId: "t1",
+        role: "customer_attendant",
+        channel: "whatsapp",
+        message: "Oi",
+      },
+      {
+        baseUrl: "",
+        internalSecret: "",
+        minimaxApiKey: "",
+        openrouterApiKey: "",
+        openaiApiKey: "",
+        geminiApiKey: "gem-key",
+        fetchImpl: gemFetch,
+      },
+    );
+    expect(gemRes.reply).toBe("Olá pelo Gemini!");
+    expect(gemRes.promptTokens).toBe(40);
+
+    // 3) OpenAI direto + failover quando MiniMax retorna 500 -> OpenRouter assume
+    const oaFetch = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe("https://api.openai.com/v1/chat/completions");
+      return new Response(
+        JSON.stringify({
+          model: "gpt-4o-mini",
+          choices: [{ message: { content: "Olá pela OpenAI!" } }],
+          usage: { prompt_tokens: 30, completion_tokens: 5 },
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const oaRes = await callKairosIntelligence(
+      {
+        tenantId: "t1",
+        role: "customer_attendant",
+        channel: "whatsapp",
+        message: "Oi",
+      },
+      {
+        baseUrl: "",
+        internalSecret: "",
+        minimaxApiKey: "",
+        openrouterApiKey: "",
+        openaiApiKey: "oa-key",
+        geminiApiKey: "",
+        fetchImpl: oaFetch,
+      },
+    );
+    expect(oaRes.reply).toBe("Olá pela OpenAI!");
+
+    const failoverFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("api.minimax.io")) {
+        return new Response("upstream error", { status: 500 });
+      }
+      return new Response(
+        JSON.stringify({
+          model: "google/gemini-2.5-flash",
+          choices: [{ message: { content: "Respondido via OpenRouter fallback!" } }],
+          usage: { prompt_tokens: 50, completion_tokens: 8 },
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const failoverRes = await callKairosIntelligence(
+      {
+        tenantId: "t1",
+        role: "customer_attendant",
+        channel: "whatsapp",
+        message: "Oi",
+      },
+      {
+        baseUrl: "",
+        internalSecret: "",
+        preferredProvider: "minimax",
+        minimaxApiKey: "mm-key",
+        openrouterApiKey: "or-key",
+        openaiApiKey: "",
+        geminiApiKey: "",
+        fetchImpl: failoverFetch,
+      },
+    );
+    expect(failoverRes.reply).toBe("Respondido via OpenRouter fallback!");
+  });
 });
