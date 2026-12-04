@@ -9,6 +9,7 @@ interface ConversationRow {
   mode: "ai" | "human";
   status: "open" | "pending_human" | "closed";
   unread_count: number;
+  ai_paused_until?: string | null;
   last_message_at: string;
   contact_name: string;
   contact_phone: string;
@@ -217,6 +218,9 @@ export default function ConversasPage() {
             {conversations.map((conv) => {
               const active = conv.id === selectedId;
               const pending = conv.status === "pending_human" || conv.mode === "human";
+              const isPhonePaused = Boolean(
+                conv.ai_paused_until && new Date(conv.ai_paused_until).getTime() > Date.now(),
+              );
               return (
                 <button
                   key={conv.id}
@@ -234,12 +238,16 @@ export default function ConversasPage() {
                     </span>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
-                        pending
+                        pending || isPhonePaused
                           ? "bg-amber-400/20 text-amber-300"
                           : "bg-[#2bff4d]/15 text-[#2bff4d]"
                       }`}
                     >
-                      {pending ? "Pendente / Você" : "KAIROS IA"}
+                      {pending
+                        ? "Pendente / Você"
+                        : isPhonePaused
+                          ? "Pausada (celular)"
+                          : "KAIROS IA"}
                     </span>
                   </div>
                   <p className="text-xs text-slate-400 truncate mt-1">
@@ -256,9 +264,18 @@ export default function ConversasPage() {
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4 bg-[#0b1f40]">
                   <div>
-                    <p className="font-bold text-white">
-                      {selected.contact_name || selected.contact_phone}
-                    </p>
+                    <div className="flex items-center gap-2">
+                      <p className="font-bold text-white">
+                        {selected.contact_name || selected.contact_phone}
+                      </p>
+                      {selected.mode === "ai" &&
+                        selected.ai_paused_until &&
+                        new Date(selected.ai_paused_until).getTime() > Date.now() && (
+                          <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                            Pausada (celular)
+                          </span>
+                        )}
+                    </div>
                     <p className="text-xs text-slate-400">{selected.contact_phone}</p>
                   </div>
 
@@ -272,7 +289,8 @@ export default function ConversasPage() {
                       {showInsights ? "Ocultar resumo" : "Ver resumo"}
                     </button>
 
-                    {selected.mode === "ai" ? (
+                    {selected.mode === "ai" &&
+                    !(selected.ai_paused_until && new Date(selected.ai_paused_until).getTime() > Date.now()) ? (
                       <button
                         type="button"
                         disabled={sending}

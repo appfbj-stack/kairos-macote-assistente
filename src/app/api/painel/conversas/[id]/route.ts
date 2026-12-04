@@ -74,7 +74,7 @@ export async function POST(
     if (payload.action === "assume_human") {
       await pool.query(
         `UPDATE conversations
-         SET mode = 'human', status = 'pending_human', unread_count = 0
+         SET mode = 'human', status = 'pending_human', unread_count = 0, ai_paused_until = NULL
          WHERE id = $1 AND tenant_id = $2`,
         [conversationId, session.tenantId],
       );
@@ -84,7 +84,7 @@ export async function POST(
     if (payload.action === "return_ai") {
       await pool.query(
         `UPDATE conversations
-         SET mode = 'ai', status = 'open'
+         SET mode = 'ai', status = 'open', ai_paused_until = NULL
          WHERE id = $1 AND tenant_id = $2`,
         [conversationId, session.tenantId],
       );

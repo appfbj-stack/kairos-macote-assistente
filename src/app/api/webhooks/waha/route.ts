@@ -14,6 +14,13 @@ import {
   transcribeAudioBuffer,
 } from "@/lib/voice/audio-provider";
 import {
+  collectConsecutiveCustomerMessages,
+  computeAiPauseUntil,
+  getDebounceMs,
+  isAiTemporarilyPaused,
+  shouldYieldToNewerCustomerMessage,
+} from "@/lib/whatsapp/automation";
+import {
   extractWahaPayloadPhone,
   getBrazilPhoneVariants,
   type WhatsAppSessionState,
@@ -100,6 +107,7 @@ export async function POST(req: NextRequest) {
     tenant_id: string;
     auto_reply_enabled: boolean;
     voice_reply_enabled: boolean;
+    human_pause_minutes: number;
     tenant_status: TenantLifecycleStatus;
     trial_starts_at: Date;
     trial_ends_at: Date;
@@ -112,6 +120,7 @@ export async function POST(req: NextRequest) {
   }>(
     `SELECT ws.tenant_id, ws.auto_reply_enabled,
             COALESCE(ws.voice_reply_enabled, false) AS voice_reply_enabled,
+            COALESCE(ws.human_pause_minutes, 60) AS human_pause_minutes,
             t.status AS tenant_status, t.trial_starts_at, t.trial_ends_at, t.trial_day8_notified_at,
             s.status AS subscription_status,
             COALESCE(p.max_messages_month, 1500) AS max_messages_month,
@@ -233,8 +242,12 @@ export async function POST(req: NextRequest) {
     canonicalPhone = contactRes.rows[0].phone;
   }
 
-  const existingConv = await pool.query<{ id: string; mode: "ai" | "human" }>(
-    `SELECT id, mode FROM conversations
+  const existingConv = await pool.query<{
+    id: string;
+    mode: "ai" | "human";
+    ai_paused_until: Date | null;
+  }>(
+    `SELECT id, mode, ai_paused_until FROM conversations
      WHERE tenant_id = $1 AND contact_id = $2
      ORDER BY created_at DESC LIMIT 1`,
     [ctx.tenant_id, contactId],
@@ -242,6 +255,7 @@ export async function POST(req: NextRequest) {
 
   let conversationId = existingConv.rows[0]?.id;
   const convMode = existingConv.rows[0]?.mode ?? "ai";
+  const initialPausedUntil = existingConv.rows[0]?.ai_paused_until ?? null;
   if (!conversationId) {
     const newConv = await pool.query<{ id: string }>(
       `INSERT INTO conversations (tenant_id, contact_id, mode, status, unread_count)
@@ -260,6 +274,22 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Proteção anti-eco para envios recentes da IA ou do painel antes de pausar por resposta pelo celular.
+  if (fromMe) {
+    const echoRes = await pool.query<{ id: string }>(
+      `SELECT id FROM messages
+       WHERE tenant_id = $1 AND conversation_id = $2
+         AND sender_type IN ('ai', 'human')
+         AND body = $3
+         AND created_at >= now() - interval '60 seconds'
+       LIMIT 1`,
+      [ctx.tenant_id, conversationId, storedInboundBody],
+    );
+    if (echoRes.rows.length > 0) {
+      return NextResponse.json({ ok: true, duplicate: true, reason: "recent_echo" });
+    }
+  }
+
   const externalId = extractMessageExternalId(body.payload);
   const msgInsert = await pool.query<{ id: string }>(
     `INSERT INTO messages (tenant_id, conversation_id, sender_type, body, external_id)
@@ -273,7 +303,19 @@ export async function POST(req: NextRequest) {
   }
 
   if (fromMe) {
-    return NextResponse.json({ ok: true, saved: "outbound_echo", ai_executed: false });
+    const pauseUntil = computeAiPauseUntil(ctx.human_pause_minutes);
+    await pool.query(
+      `UPDATE conversations
+       SET ai_paused_until = $3, last_message_at = now()
+       WHERE id = $1 AND tenant_id = $2`,
+      [conversationId, ctx.tenant_id, pauseUntil],
+    );
+    return NextResponse.json({
+      ok: true,
+      saved: "phone_manual_reply",
+      ai_paused_until: pauseUntil.toISOString(),
+      ai_executed: false,
+    });
   }
 
   // Gate 1: Ciclo de vida (bloqueia automaticamente após 10 dias sem contratação).
@@ -285,11 +327,24 @@ export async function POST(req: NextRequest) {
     subscriptionStatus: ctx.subscription_status,
   });
 
-  if (!access.whatsappAllowed || !access.aiAllowed || !ctx.auto_reply_enabled || convMode === "human") {
+  const phonePaused = isAiTemporarilyPaused(initialPausedUntil);
+  if (
+    !access.whatsappAllowed ||
+    !access.aiAllowed ||
+    !ctx.auto_reply_enabled ||
+    convMode === "human" ||
+    phonePaused
+  ) {
     return NextResponse.json({
       ok: true,
       ai_executed: false,
-      reason: !access.aiAllowed ? access.effectiveStatus : convMode === "human" ? "manual_mode" : "auto_reply_paused",
+      reason: !access.aiAllowed
+        ? access.effectiveStatus
+        : convMode === "human"
+          ? "manual_mode"
+          : phonePaused
+            ? "human_phone_pause"
+            : "auto_reply_paused",
     });
   }
 
@@ -344,6 +399,41 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ai_executed: false, reason: `quota_exceeded:${quota.exceededMetric}` });
   }
 
+  // Debounce de 4s para agrupar mensagens picadas do mesmo cliente numa única resposta.
+  const currentMessageId = msgInsert.rows[0].id;
+  const debounceMs = getDebounceMs();
+  if (debounceMs > 0 && !wasInboundAudio) {
+    await new Promise((resolve) => setTimeout(resolve, debounceMs));
+
+    const [latestMsgRes, convRecheckRes] = await Promise.all([
+      pool.query<{ id: string }>(
+        `SELECT id FROM messages
+         WHERE tenant_id = $1 AND conversation_id = $2 AND sender_type = 'customer'
+         ORDER BY created_at DESC LIMIT 1`,
+        [ctx.tenant_id, conversationId],
+      ),
+      pool.query<{ mode: "ai" | "human"; ai_paused_until: Date | null }>(
+        `SELECT mode, ai_paused_until FROM conversations
+         WHERE id = $1 AND tenant_id = $2
+         LIMIT 1`,
+        [conversationId, ctx.tenant_id],
+      ),
+    ]);
+
+    if (shouldYieldToNewerCustomerMessage(currentMessageId, latestMsgRes.rows[0]?.id ?? null)) {
+      return NextResponse.json({ ok: true, debounced: true, ai_executed: false });
+    }
+
+    const rechecked = convRecheckRes.rows[0];
+    if (rechecked?.mode === "human" || isAiTemporarilyPaused(rechecked?.ai_paused_until)) {
+      return NextResponse.json({
+        ok: true,
+        ai_executed: false,
+        reason: "paused_during_debounce",
+      });
+    }
+  }
+
   const [cfgRes, memRes, histRes, contactMemRes, upcomingApptRes] = await Promise.all([
     pool.query<{
       company_name: string;
@@ -370,12 +460,12 @@ export async function POST(req: NextRequest) {
        LIMIT 12`,
       [ctx.tenant_id],
     ),
-    pool.query<{ sender_type: "customer" | "ai" | "human"; body: string }>(
-      `SELECT sender_type, body
+    pool.query<{ id: string; sender_type: "customer" | "ai" | "human"; body: string; created_at: Date }>(
+      `SELECT id, sender_type, body, created_at
        FROM messages
        WHERE tenant_id = $1 AND conversation_id = $2
        ORDER BY created_at DESC
-       LIMIT 6`,
+       LIMIT 10`,
       [ctx.tenant_id, conversationId],
     ),
     pool.query<{ category: string; fact_key: string; fact_value: string }>(
@@ -400,9 +490,25 @@ export async function POST(req: NextRequest) {
   ]);
 
   const cfg = cfgRes.rows[0];
-  const recentHistory = histRes.rows
-    .slice()
-    .reverse()
+  const orderedHist = histRes.rows.slice().reverse();
+  const groupedMessageText = wasInboundAudio
+    ? messageText
+    : collectConsecutiveCustomerMessages(orderedHist) || messageText;
+
+  let trailingCustomerCount = 0;
+  for (let i = orderedHist.length - 1; i >= 0; i -= 1) {
+    if (orderedHist[i].sender_type !== "customer") break;
+    trailingCustomerCount += 1;
+    if (trailingCustomerCount >= 6) break;
+  }
+
+  const priorHistoryRows =
+    !wasInboundAudio && trailingCustomerCount > 0
+      ? orderedHist.slice(0, orderedHist.length - trailingCustomerCount)
+      : orderedHist;
+
+  const recentHistory = priorHistoryRows
+    .slice(-6)
     .map((m) => ({
       role: m.sender_type === "customer" ? ("user" as const) : ("assistant" as const),
       content: m.body,
@@ -415,7 +521,7 @@ export async function POST(req: NextRequest) {
       role: "customer_attendant",
       channel: "whatsapp",
       senderPhone: canonicalPhone,
-      message: messageText,
+      message: groupedMessageText,
       context: {
         enableTools: true,
         nowIso: new Date().toISOString(),

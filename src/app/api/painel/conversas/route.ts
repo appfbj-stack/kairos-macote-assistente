@@ -37,13 +37,14 @@ export async function GET(req: NextRequest) {
       mode: "ai" | "human";
       status: "open" | "pending_human" | "closed";
       unread_count: number;
+      ai_paused_until: Date | null;
       last_message_at: Date;
       contact_id: string;
       contact_name: string;
       contact_phone: string;
       contact_interest: string;
     }>(
-      `SELECT c.id, c.mode, c.status, c.unread_count, c.last_message_at,
+      `SELECT c.id, c.mode, c.status, c.unread_count, c.ai_paused_until, c.last_message_at,
               ct.id AS contact_id, ct.name AS contact_name, ct.phone AS contact_phone,
               ct.interest AS contact_interest
        FROM conversations c

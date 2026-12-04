@@ -437,7 +437,12 @@ export default function OperacaoPage() {
         </div>
       ) : tab === "lembretes" ? (
         <div className="space-y-4">
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2bff4d]/40 bg-[#2bff4d]/10 px-3 py-1 text-[11px] font-semibold text-[#2bff4d]">
+              <Bell className="h-3.5 w-3.5" />
+              Envio automático ativo (verifica a cada 1 min)
+            </span>
+
             <button
               type="button"
               disabled={busy}
