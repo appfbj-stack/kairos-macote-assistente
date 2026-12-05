@@ -33,7 +33,7 @@ describe("Identidade oficial e blindagem de marca", () => {
     }
   });
 
-  it("contém todas as 8 versões oficiais do mascote em PNG e WebP", () => {
+  it("contém todas as 8 versões oficiais do mascote em WebP e o ícone apple-touch em PNG", () => {
     const mascotDir = path.join(ROOT, "public", "mascot");
     const variants = [
       "kairos-principal",
@@ -47,8 +47,24 @@ describe("Identidade oficial e blindagem de marca", () => {
     ];
 
     for (const name of variants) {
-      expect(fs.existsSync(path.join(mascotDir, `${name}.png`))).toBe(true);
       expect(fs.existsSync(path.join(mascotDir, `${name}.webp`))).toBe(true);
+    }
+
+    // apple-touch-icon precisa ser PNG (Safari não garante suporte a WebP) e 180x180.
+    expect(fs.existsSync(path.join(mascotDir, "kairos-avatar-180.png"))).toBe(true);
+  });
+
+  it("não mantém PNGs pesados do mascote no repositório", () => {
+    const mascotDir = path.join(ROOT, "public", "mascot");
+    const LIMITE_BYTES = 200 * 1024;
+
+    for (const entry of fs.readdirSync(mascotDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".png")) continue;
+      const size = fs.statSync(path.join(mascotDir, entry.name)).size;
+      expect(
+        size,
+        `${entry.name} tem ${size} bytes — acima do limite de ${LIMITE_BYTES} bytes`,
+      ).toBeLessThanOrEqual(LIMITE_BYTES);
     }
   });
 });
