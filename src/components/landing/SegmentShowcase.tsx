@@ -11,6 +11,7 @@ interface SegmentStory {
   kairosMsg: string;
   handoffSummary: string;
   badge: string;
+  autoActions: string[];
 }
 
 const STORIES: SegmentStory[] = [
@@ -23,6 +24,7 @@ const STORIES: SegmentStory[] = [
     kairosMsg:
       "Olá! Temos agenda esta semana na terça e quinta (manhã e tarde) e atendemos Unimed e particular a partir de R$ 180. Qual período prefere e qual seu nome para eu encaminhar à nossa recepção?",
     handoffSummary: "Paciente com Unimed · Dermatologia · Preferência quinta à tarde",
+    autoActions: ["Agenda sem conflito", "Lembrete 2h antes", "Memória: Unimed"],
   },
   {
     id: "estetica",
@@ -33,6 +35,7 @@ const STORIES: SegmentStory[] = [
     kairosMsg:
       "Oi! A Limpeza de Pele Profunda está R$ 160 e inclui avaliação gratuita da pele. Aos sábados atendemos das 09h às 16h. Quer que eu reserve sua avaliação com nossa especialista?",
     handoffSummary: "Interesse em Limpeza de Pele · Sábado de manhã · Pronta para confirmar",
+    autoActions: ["Horário reservado", "Relatório salvo", "Lembrete automático"],
   },
   {
     id: "oficina",
@@ -43,6 +46,7 @@ const STORIES: SegmentStory[] = [
     kairosMsg:
       "Olá! Fazemos revisão completa com check-up eletrônico no mesmo dia. Para passar a estimativa certinha, me informe o modelo e ano do seu carro para nosso consultor técnico já separar!",
     handoffSummary: "Revisão 40 mil km + óleo · Aguardando modelo/ano para orçamento",
+    autoActions: ["Foto da peça (Visão IA)", "Tarefa de orçamento", "Memória do veículo"],
   },
   {
     id: "servicos",
@@ -53,6 +57,7 @@ const STORIES: SegmentStory[] = [
     kairosMsg:
       "Oi! Cuidamos de toda a abertura e contabilidade mensal com atendimento direto no WhatsApp. Você já tem o nome da empresa e o ramo de atividade definidos para eu encaminhar ao nosso contador?",
     handoffSummary: "Lead quente · Abertura de CNPJ · Ramo varejo · Encaminhado ao sócio",
+    autoActions: ["Áudio transcrito", "Relatório de lead", "Encaminhamento humano"],
   },
   {
     id: "comercio",
@@ -63,6 +68,7 @@ const STORIES: SegmentStory[] = [
     kairosMsg:
       "Sim! Pedidos confirmados até 16h saem no mesmo dia e aceitamos Pix ou cartão. Quer receber o catálogo com preços ou me dizer o que você procura hoje?",
     handoffSummary: "Entrega Centro hoje · Pagamento Pix · Solicitou catálogo de kits",
+    autoActions: ["Comprovante PIX lido", "Tarefa: Conferir PIX", "Entrega registrada"],
   },
 ];
 
@@ -136,17 +142,31 @@ export function SegmentShowcase() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[#2bff4d]/30 bg-[#2bff4d]/[0.07] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-slate-200">
-              <Forward className="h-4 w-4 text-[#2bff4d] shrink-0" />
-              <span>
-                <strong className="text-white">Pronto para você fechar:</strong>{" "}
-                {current.handoffSummary}
+          <div className="rounded-2xl border border-[#2bff4d]/30 bg-[#2bff4d]/[0.07] px-4 py-3.5 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 text-xs sm:text-sm text-slate-200">
+                <Forward className="h-4 w-4 text-[#2bff4d] shrink-0" />
+                <span>
+                  <strong className="text-white">Pronto para você fechar:</strong>{" "}
+                  {current.handoffSummary}
+                </span>
+              </div>
+              <span className="text-[11px] font-bold text-[#2bff4d] shrink-0">
+                Salvo em Contatos
               </span>
             </div>
-            <span className="text-[11px] font-bold text-[#2bff4d] shrink-0">
-              Salvo em Contatos
-            </span>
+
+            <div className="flex flex-wrap gap-2 pt-0.5">
+              {current.autoActions.map((action) => (
+                <span
+                  key={action}
+                  className="inline-flex items-center gap-1 rounded-full border border-cyan-400/30 bg-[#050e1c]/85 px-2.5 py-1 text-[11px] font-semibold text-cyan-200"
+                >
+                  <Sparkles className="h-3 w-3 text-[#2bff4d]" />
+                  {action}
+                </span>
+              ))}
+            </div>
           </div>
         </div>
       </div>

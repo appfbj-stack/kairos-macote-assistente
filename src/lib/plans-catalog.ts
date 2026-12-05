@@ -29,8 +29,9 @@ export const DEFAULT_PLANS_CATALOG: PlanCatalogItem[] = [
     features: [
       "1 instância de WhatsApp conectada",
       "Até 1.000 mensagens/mês (tokens inclusos)",
-      "Configuração conversando com o KAIROS",
-      "Assuma a conversa manual quando quiser",
+      "Agenda sem conflitos + lembretes 24h",
+      "Memória de clientes + tarefas e relatórios",
+      "Áudio, leitura de fotos/PIX e pausa pelo celular",
     ],
   },
   {
@@ -47,8 +48,9 @@ export const DEFAULT_PLANS_CATALOG: PlanCatalogItem[] = [
     features: [
       "1 número de WhatsApp conectado",
       "Até 1.500 mensagens atendidas/mês",
-      "Configuração conversando com o KAIROS",
-      "Assuma a conversa manual quando quiser",
+      "Agenda inteligente + lembretes automáticos",
+      "Memória contínua + tarefas e relatórios",
+      "Áudio no WhatsApp, Visão IA/PIX e voz no painel",
     ],
   },
   {
@@ -67,8 +69,9 @@ export const DEFAULT_PLANS_CATALOG: PlanCatalogItem[] = [
     features: [
       "1 número de WhatsApp conectado",
       "Até 5.000 mensagens atendidas/mês",
-      "Qualificação inteligente de clientes",
-      "Regras de encaminhamento para sua equipe",
+      "Agenda + Lembretes 24h + Tarefas e Relatórios",
+      "Memória de clientes + Visão IA/PIX e áudio",
+      "Pausa automática pelo celular + failover de IA",
     ],
   },
   {
@@ -85,7 +88,8 @@ export const DEFAULT_PLANS_CATALOG: PlanCatalogItem[] = [
     features: [
       "1 número de WhatsApp conectado",
       "Até 15.000 mensagens atendidas/mês",
-      "Catálogo amplo de serviços e FAQ",
+      "Todas as ferramentas de Operação, Voz e Visão IA",
+      "Catálogo amplo + pausa automática pelo celular",
       "Prioridade no suporte e acompanhamento",
     ],
   },

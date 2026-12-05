@@ -1,15 +1,16 @@
 import Link from "next/link";
 import {
   ArrowRight,
-  Bot,
+  BellRing,
+  Brain,
+  CalendarCheck,
   CheckCircle2,
-  Clock,
-  MessageSquareText,
+  ClipboardList,
+  Mic,
   QrCode,
-  ShieldCheck,
+  ScanEye,
   Smartphone,
   Sparkles,
-  UserCheck,
   XCircle,
   Zap,
 } from "lucide-react";
@@ -28,44 +29,64 @@ const MARQUEE_SEGMENTS = [
   "Lojas e Delivery",
 ];
 
-const BENEFITS = [
+const TOOLS_SHOWCASE = [
   {
-    icon: Clock,
-    title: "Resposta imediata 24h por dia",
+    icon: CalendarCheck,
+    badge: "Agenda",
+    title: "Agenda inteligente sem conflitos",
     description:
-      "Mesmo fora do horário comercial, fins de semana ou na hora do pico, nenhum cliente fica sem resposta.",
+      "Marca, consulta e cancela horários direto no WhatsApp verificando disponibilidade para nunca duplicar horários.",
     featured: true,
   },
   {
-    icon: Bot,
-    title: "Configurado conversando, sem CRM difícil",
+    icon: BellRing,
+    badge: "Automação 24h",
+    title: "Lembretes automáticos",
     description:
-      "Nada de dezenas de menus. Você responde 5 perguntas ao mascote KAIROS e ajusta qualquer detalhe falando com ele.",
+      "Dispara lembretes sozinhos (incluindo aviso automático 2h antes de cada atendimento) para reduzir faltas.",
     featured: true,
   },
   {
-    icon: UserCheck,
-    title: "Encaminha o cliente pronto para você",
+    icon: ScanEye,
+    badge: "Visão IA",
+    title: "Leitura de fotos e comprovantes PIX",
     description:
-      "O KAIROS coleta o nome, serviço desejado e urgência antes de sinalizar o contato como pendente para você fechar.",
+      "Interpreta imagens enviadas no WhatsApp (peças, receitas, produtos e comprovantes PIX) e cria automaticamente tarefa prioritária de conferência.",
+  },
+  {
+    icon: Mic,
+    badge: "Voz & Áudio",
+    title: "Áudio no WhatsApp e voz no painel",
+    description:
+      "Transcreve áudios dos clientes no WhatsApp, oferece resposta opcional em áudio e conversa por voz direto no navegador em Meu Assistente.",
+  },
+  {
+    icon: Brain,
+    badge: "Memória",
+    title: "Memória contínua por cliente",
+    description:
+      "Lembra nome, preferências, histórico, convênio ou veículo de cada contato para atender de forma natural e personalizada.",
+  },
+  {
+    icon: ClipboardList,
+    badge: "Operação",
+    title: "Tarefas e relatórios automáticos",
+    description:
+      "Resume cada conversa com intenção e urgência e organiza Agenda, Lembretes, Tarefas e Relatórios no hub Operação.",
   },
   {
     icon: Smartphone,
-    title: "Painel leve pensado para celular",
+    badge: "Controle total",
+    title: "Pausa automática pelo celular",
     description:
-      "Apenas 4 abas essenciais: Início, Conversas, Contatos e Meu Assistente. Direto ao ponto na palma da mão.",
+      "Respondeu o cliente no WhatsApp do seu telefone? O KAIROS pausa sozinho por 60 minutos para não atrapalhar, e você devolve em 1 clique.",
   },
   {
-    icon: MessageSquareText,
-    title: "Assuma o atendimento com 1 toque",
+    icon: Zap,
+    badge: "IA resiliente",
+    title: "Agrupamento natural + alta disponibilidade",
     description:
-      "Quer assumir a conversa pessoalmente? Pause a IA em um clique, fale com o cliente e devolva ao KAIROS quando quiser.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "10 dias grátis sem cartão antecipado",
-    description:
-      "Teste no WhatsApp da sua empresa com total transparência. Só contrate mensalmente via Pix ou Cartão se fizer sentido.",
+      "Reúne rajadas de mensagens seguidas do cliente em uma resposta coerente (sem responder picado) com failover inteligente entre provedores de IA.",
   },
 ];
 
@@ -104,11 +125,19 @@ const FAQS = [
   },
   {
     q: "Posso assumir uma conversa manualmente a qualquer momento?",
-    a: "Sim. Na aba Conversas você acompanha todas as mensagens, clica em Assumir atendimento para responder pessoalmente e devolve ao KAIROS com um toque.",
+    a: "Sim. Na aba Conversas você assume e devolve em 1 clique, e se responder diretamente pelo WhatsApp do seu celular, o KAIROS detecta e pausa automaticamente por 60 minutos para não atrapalhar.",
+  },
+  {
+    q: "O KAIROS entende áudios e fotos (como comprovantes PIX) no WhatsApp?",
+    a: "Sim. O KAIROS transcreve mensagens de voz dos clientes e lê fotos enviadas (peças, receitas, produtos e comprovantes PIX), criando automaticamente uma tarefa prioritária de conferência quando recebe um comprovante.",
+  },
+  {
+    q: "Ele consegue agendar horários e enviar lembretes sozinho?",
+    a: "Sim. Ele verifica a disponibilidade na Agenda para evitar conflitos de horário, cria lembretes automáticos (como o aviso 2h antes da consulta/serviço) e registra tudo no painel de Operação.",
   },
   {
     q: "Como mudo um preço, serviço ou horário depois de pronto?",
-    a: "É só abrir a aba Meu Assistente e mandar uma mensagem normal para o KAIROS, como 'Mudar horário de sábado para 08h às 13h'.",
+    a: "É só abrir a aba Meu Assistente e mandar uma mensagem normal (ou falar por voz) para o KAIROS, como 'Mudar horário de sábado para 08h às 13h'.",
   },
   {
     q: "Posso cancelar a assinatura quando quiser?",
@@ -142,6 +171,9 @@ export default function LandingPage() {
           </Link>
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300">
+            <a href="#ferramentas" className="hover:text-white transition">
+              Ferramentas
+            </a>
             <a href="#como-funciona" className="hover:text-white transition">
               Como funciona
             </a>
@@ -194,8 +226,9 @@ export default function LandingPage() {
               </h1>
 
               <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-xl">
-                Receba contatos, responda dúvidas e encaminhe oportunidades enquanto você cuida do
-                seu negócio. Configure tudo conversando com o próprio KAIROS — sem sistemas difíceis.
+                Atenda 24h por texto, áudio e foto/PIX, agende horários sem conflitos, dispare
+                lembretes automáticos e gere tarefas, relatórios e memória contínua por cliente —
+                tudo configurado conversando com o KAIROS por texto ou voz.
               </p>
 
               <div className="flex flex-col sm:flex-row gap-3.5 pt-1">
@@ -345,15 +378,31 @@ export default function LandingPage() {
                 <ul className="space-y-2.5 text-sm text-slate-200">
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="h-4 w-4 text-[#2bff4d] shrink-0 mt-0.5" />
-                    <span>Primeiro atendimento educado e rápido em segundos no WhatsApp.</span>
+                    <span>
+                      Atendimento em segundos no WhatsApp com texto, transcrição de áudio e leitura
+                      de fotos/comprovantes PIX.
+                    </span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="h-4 w-4 text-[#2bff4d] shrink-0 mt-0.5" />
-                    <span>Você ajusta preços, horários e regras apenas conversando no painel.</span>
+                    <span>
+                      Agenda sem conflitos, lembretes automáticos 2h antes, tarefas e relatórios
+                      prontos no painel de Operação.
+                    </span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="h-4 w-4 text-[#2bff4d] shrink-0 mt-0.5" />
-                    <span>Contatos organizados com interesse e botão de assumir manual em 1 toque.</span>
+                    <span>
+                      Configuração e ajustes conversando por texto ou voz em{" "}
+                      <strong className="text-white">Meu Assistente</strong>.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-[#2bff4d] shrink-0 mt-0.5" />
+                    <span>
+                      Pausa automática por 60 min quando você responde pelo celular, com botão de
+                      devolver ao KAIROS em 1 toque.
+                    </span>
                   </li>
                 </ul>
               </div>
@@ -361,29 +410,38 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 3. Benefícios em Bento Grid */}
-        <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
+        {/* 3. Vitrine de novas ferramentas em Bento Grid */}
+        <section id="ferramentas" className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
           <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
             <span className="text-xs font-bold uppercase tracking-widest text-[#2bff4d]">
-              Resultados práticos no dia a dia
+              Ferramentas inteligentes incluídas
             </span>
             <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
-              Tudo que você precisa para não perder cliente no WhatsApp
+              Tudo que o KAIROS já faz no automático pelo seu WhatsApp
             </h2>
+            <p className="text-sm sm:text-base text-slate-300">
+              Agenda, lembretes, tarefas, relatórios, memória contínua, voz, leitura de fotos/PIX e
+              controle total no seu celular.
+            </p>
           </div>
 
           <div className="grid gap-5 md:grid-cols-6">
-            {BENEFITS.map((item) => {
+            {TOOLS_SHOWCASE.map((item) => {
               const Icon = item.icon;
               return (
                 <div
                   key={item.title}
                   className={`rounded-3xl kairos-glass-card p-6 sm:p-7 space-y-3.5 hover:border-[#2bff4d]/45 transition ${
-                    item.featured ? "md:col-span-3" : "md:col-span-3 lg:col-span-3"
+                    item.featured ? "md:col-span-3" : "md:col-span-3 lg:col-span-2"
                   }`}
                 >
-                  <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2bff4d]/15 border border-[#2bff4d]/30 text-[#2bff4d]">
-                    <Icon className="h-6 w-6" />
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#2bff4d]/15 border border-[#2bff4d]/30 text-[#2bff4d]">
+                      <Icon className="h-6 w-6" />
+                    </div>
+                    <span className="rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                      {item.badge}
+                    </span>
                   </div>
                   <h3 className="text-lg sm:text-xl font-bold text-white">{item.title}</h3>
                   <p className="text-sm text-slate-300 leading-relaxed">{item.description}</p>
@@ -605,6 +663,9 @@ export default function LandingPage() {
             <Link href="/entrar" className="hover:text-white transition">
               Acessar painel
             </Link>
+            <a href="#ferramentas" className="hover:text-white transition">
+              Ferramentas
+            </a>
             <a href="#planos" className="hover:text-white transition">
               Planos
             </a>
