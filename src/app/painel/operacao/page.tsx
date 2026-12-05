@@ -102,6 +102,7 @@ export default function OperacaoPage() {
   const [apptContactName, setApptContactName] = useState("");
   const [apptStart, setApptStart] = useState("");
   const [apptAutoReminder, setApptAutoReminder] = useState(true);
+  const [apptReminderOffsets, setApptReminderOffsets] = useState("1 dia antes, 3 horas antes");
 
   const [remPhone, setRemPhone] = useState("");
   const [remMessage, setRemMessage] = useState("");
@@ -179,6 +180,7 @@ export default function OperacaoPage() {
         contactName: apptContactName.trim() || undefined,
         startsAt: isoStart,
         autoReminder: apptAutoReminder,
+        reminderOffsetsText: apptReminderOffsets,
       },
       "Agendamento criado com sucesso!",
     );
@@ -341,8 +343,26 @@ export default function OperacaoPage() {
                 onChange={(e) => setApptAutoReminder(e.target.checked)}
                 className="accent-[#2bff4d]"
               />
-              Criar lembrete automático 2h antes pelo WhatsApp (quando houver telefone)
+              Criar lembrete automático pelo WhatsApp (quando houver telefone)
             </label>
+            {apptAutoReminder && (
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  Antecedências dos lembretes
+                </label>
+                <input
+                  type="text"
+                  value={apptReminderOffsets}
+                  onChange={(e) => setApptReminderOffsets(e.target.value)}
+                  placeholder="Ex.: 1 dia antes, 3 horas antes"
+                  className="w-full rounded-xl border border-slate-700 bg-[#040d1e] px-3 py-2 text-xs text-white"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Separe por vírgula. Ex.: &quot;1 dia antes, 3 horas antes&quot; cria 2 lembretes.
+                  Aceita também &quot;30 minutos antes&quot;, &quot;1 hora antes&quot;, &quot;2 dias antes&quot;.
+                </p>
+              </div>
+            )}
             <button
               type="submit"
               disabled={busy}

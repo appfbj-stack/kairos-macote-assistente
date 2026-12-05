@@ -240,13 +240,16 @@ function buildMiniMaxSystemPrompt(input: IntelligenceRequest): string {
       "- Quando identificar fatos novos do cliente, agendamento confirmado, pedido de cancelamento, necessidade de tarefa para a equipe, lembrete ou encaminhamento humano, acrescente NO FINAL da resposta um bloco exatamente no formato <kairos_actions>{\"actions\":[...]}</kairos_actions>.",
       "- Tipos permitidos em actions:",
       '  1) {"type":"save_contact_memory","category":"preferencia|historico|dados","fact_key":"chave_curta","fact_value":"valor"}',
-      '  2) {"type":"create_appointment","title":"Serviço","service_name":"Serviço","starts_at_iso":"2026-12-05T14:00:00-03:00","duration_minutes":60,"notes":""}',
+      '  2) {"type":"create_appointment","title":"Serviço","service_name":"Serviço","starts_at_iso":"2026-12-05T14:00:00-03:00","duration_minutes":60,"notes":"","reminder_offsets_minutes":[1440,180]}',
       '  3) {"type":"cancel_appointment","reason":"motivo"}',
       '  4) {"type":"create_task","title":"Tarefa curta","description":"detalhes","priority":"low|medium|high"}',
       '  5) {"type":"create_reminder","message":"Texto do lembrete","send_at_iso":"2026-12-05T12:00:00-03:00"}',
       '  6) {"type":"handoff_human","reason":"motivo do encaminhamento"}',
       '  7) {"type":"update_conversation_report","summary":"resumo curto","customer_intent":"intenção principal","sentiment":"positivo|neutro|negativo","outcome":"em_andamento|qualificado|agendado|venda|suporte|encaminhado_humano|perdido","next_action":"próximo passo"}',
       "- Só crie agendamento se dia e hora estiverem definidos pelo cliente e fora dos horários já ocupados.",
+      "- Antecedências de lembrete em minutos (use reminder_offsets_minutes): 1440 = 1 dia antes, 180 = 3 horas antes, 60 = 1 hora antes, 120 = 2 horas antes (padrão quando o cliente não especificar).",
+      "- Se o cliente pedir mais de um lembrete (ex.: \"um dia antes e três horas antes\"), envie TODAS as antecedências no mesmo array reminder_offsets_minutes, por exemplo [1440,180]. Depois confirme ao cliente quantos lembretes foram programados e quando.",
+      "- Se o cliente pedir um lembrete avulso sem compromisso, use create_reminder com send_at_iso.",
     );
   }
 
