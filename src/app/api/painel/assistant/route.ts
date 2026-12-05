@@ -9,6 +9,12 @@ import {
   hasAnyIntelligenceProvider,
   RolePermissionError,
 } from "@/lib/intelligence/client";
+import {
+  buildDefaultGreeting,
+  extractGreetingValue,
+  formatCurrentConfigSummary,
+  isAdminConfigInquiry,
+} from "@/lib/intelligence/admin-assistant";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +82,15 @@ const chatSchema = z.object({
       "tone",
       "task",
     ])
+    .optional(),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().max(1500),
+      }),
+    )
+    .max(10)
     .optional(),
 });
 
@@ -178,14 +193,24 @@ export async function POST(req: NextRequest) {
     }
 
     const pool = getPool();
-    const cfgRes = await pool.query<AssistantConfigRow>(
-      `SELECT company_name, services_summary, business_hours, qualification_questions,
-              handoff_rules, commercial_info, faq, tone_of_voice, greeting_message
-       FROM assistant_configs
-       WHERE tenant_id = $1
-       LIMIT 1`,
-      [session.tenantId],
-    );
+    const [cfgRes, memRes] = await Promise.all([
+      pool.query<AssistantConfigRow>(
+        `SELECT company_name, services_summary, business_hours, qualification_questions,
+                handoff_rules, commercial_info, faq, tone_of_voice, greeting_message
+         FROM assistant_configs
+         WHERE tenant_id = $1
+         LIMIT 1`,
+        [session.tenantId],
+      ),
+      pool.query<{ category: string; title: string; content: string }>(
+        `SELECT category, title, content
+         FROM business_memories
+         WHERE tenant_id = $1 AND active = true
+         ORDER BY updated_at DESC
+         LIMIT 12`,
+        [session.tenantId],
+      ),
+    ]);
 
     const cfg: AssistantConfigRow = cfgRes.rows[0] ?? {
       company_name: ctx.tenantName,
@@ -198,9 +223,11 @@ export async function POST(req: NextRequest) {
       tone_of_voice: "cordial e objetivo",
       greeting_message: "",
     };
+    const memories = memRes.rows;
 
     const userMessage = parsed.data.message;
     const topic = parsed.data.topic ?? "auto";
+    const recentHistory = parsed.data.history ?? [];
     let reply = "";
     let updatedField = "";
     let onboardingCompleted = ctx.onboardingCompleted;
@@ -244,7 +271,7 @@ export async function POST(req: NextRequest) {
         updatedField = "faq";
         reply = `Ótimo, já sei responder essas dúvidas comuns!\n\n${ONBOARDING_STEPS[4].question}`;
       } else {
-        const greeting = `Olá! Seja bem-vindo(a) à ${cfg.company_name || ctx.tenantName}. Como posso te ajudar hoje?`;
+        const greeting = buildDefaultGreeting(cfg.company_name || ctx.tenantName);
         await pool.query(
           `UPDATE assistant_configs
            SET handoff_rules = $2::jsonb,
@@ -264,6 +291,52 @@ export async function POST(req: NextRequest) {
         updatedField = "handoff_rules";
         onboardingCompleted = true;
         reply = `Tudo pronto! Configurei o atendimento da ${cfg.company_name || ctx.tenantName} com suas regras.\n\nAgora você já pode conectar seu WhatsApp pelo QR Code em Conta / WhatsApp ou continuar conversando comigo quando quiser ajustar mensagens, preços ou horários.`;
+      }
+    } else if (isAdminConfigInquiry(userMessage, topic)) {
+      const companyName = cfg.company_name || ctx.tenantName;
+      const effectiveGreeting = cfg.greeting_message?.trim() || buildDefaultGreeting(companyName);
+      reply = formatCurrentConfigSummary(cfg, memories);
+
+      if (hasAnyIntelligenceProvider()) {
+        try {
+          const remote = await callKairosIntelligence({
+            tenantId: session.tenantId,
+            role: "kairos_admin",
+            userId: session.userId,
+            channel: "in_app",
+            message: userMessage,
+            context: {
+              isInquiry: true,
+              companyName,
+              greetingMessage: effectiveGreeting,
+              servicesSummary: cfg.services_summary,
+              businessHours: cfg.business_hours,
+              qualificationQuestions: cfg.qualification_questions,
+              handoffRules: cfg.handoff_rules,
+              commercialInfo: cfg.commercial_info,
+              faq: cfg.faq,
+              toneOfVoice: cfg.tone_of_voice,
+              memories,
+              recentHistory,
+            },
+          });
+          if (remote.reply?.trim()) {
+            reply = remote.reply.trim();
+          }
+          await pool.query(
+            `INSERT INTO ai_usage_ledger (tenant_id, source, model, prompt_tokens, completion_tokens, tool_calls)
+             VALUES ($1, 'kairos_config', $2, $3, $4, $5)`,
+            [
+              session.tenantId,
+              remote.model ?? "kairos-intelligence",
+              remote.promptTokens ?? 0,
+              remote.completionTokens ?? 0,
+              remote.toolCalls ?? 0,
+            ],
+          );
+        } catch (aiErr) {
+          console.warn("[painel/assistant] fallback local após erro no KAIROS Intelligence:", aiErr);
+        }
       }
     } else {
       // Configuração contínua conversacional
@@ -289,6 +362,8 @@ export async function POST(req: NextRequest) {
                           ? "task"
                           : "faq";
 
+      const snapshotCfg: AssistantConfigRow = { ...cfg };
+
       if (detectedTopic === "task") {
         await pool.query(
           `INSERT INTO tasks (tenant_id, title, description, priority, status, created_by)
@@ -298,13 +373,15 @@ export async function POST(req: NextRequest) {
         updatedField = "tasks";
         reply = `Tarefa registrada na aba Agenda e Tarefas: "${userMessage}".`;
       } else if (detectedTopic === "hours") {
+        snapshotCfg.business_hours = { texto: userMessage };
         await pool.query(
           "UPDATE assistant_configs SET business_hours = $2::jsonb, updated_at = now() WHERE tenant_id = $1",
-          [session.tenantId, JSON.stringify({ texto: userMessage })],
+          [session.tenantId, JSON.stringify(snapshotCfg.business_hours)],
         );
         updatedField = "business_hours";
         reply = `Atualizei os horários de atendimento para: "${userMessage}".`;
       } else if (detectedTopic === "services") {
+        snapshotCfg.services_summary = userMessage;
         await pool.query(
           "UPDATE assistant_configs SET services_summary = $2, updated_at = now() WHERE tenant_id = $1",
           [session.tenantId, userMessage],
@@ -312,16 +389,19 @@ export async function POST(req: NextRequest) {
         updatedField = "services_summary";
         reply = "Atualizei a lista de serviços e ofertas que apresento aos seus clientes!";
       } else if (detectedTopic === "greeting") {
+        const cleanGreeting = extractGreetingValue(userMessage);
+        snapshotCfg.greeting_message = cleanGreeting;
         await pool.query(
           "UPDATE assistant_configs SET greeting_message = $2, updated_at = now() WHERE tenant_id = $1",
-          [session.tenantId, userMessage],
+          [session.tenantId, cleanGreeting],
         );
         updatedField = "greeting_message";
-        reply = `Combinado! Nova mensagem de boas-vindas salva:\n"${userMessage}"`;
+        reply = `Combinado! Nova mensagem de boas-vindas salva:\n"${cleanGreeting}"`;
       } else if (detectedTopic === "questions") {
         const nextQuestions = Array.isArray(cfg.qualification_questions)
           ? [...cfg.qualification_questions.slice(-5), userMessage]
           : [userMessage];
+        snapshotCfg.qualification_questions = nextQuestions;
         await pool.query(
           "UPDATE assistant_configs SET qualification_questions = $2::jsonb, updated_at = now() WHERE tenant_id = $1",
           [session.tenantId, JSON.stringify(nextQuestions)],
@@ -329,13 +409,15 @@ export async function POST(req: NextRequest) {
         updatedField = "qualification_questions";
         reply = "Perfeito! Passei a incluir essa pergunta durante os primeiros atendimentos.";
       } else if (detectedTopic === "handoff") {
+        snapshotCfg.handoff_rules = { quando_encaminhar: userMessage };
         await pool.query(
           "UPDATE assistant_configs SET handoff_rules = $2::jsonb, updated_at = now() WHERE tenant_id = $1",
-          [session.tenantId, JSON.stringify({ quando_encaminhar: userMessage })],
+          [session.tenantId, JSON.stringify(snapshotCfg.handoff_rules)],
         );
         updatedField = "handoff_rules";
         reply = "Regra de encaminhamento atualizada! Sempre que acontecer isso, sinalizo como pendente para você.";
       } else if (detectedTopic === "tone") {
+        snapshotCfg.tone_of_voice = userMessage;
         await pool.query(
           "UPDATE assistant_configs SET tone_of_voice = $2, updated_at = now() WHERE tenant_id = $1",
           [session.tenantId, userMessage],
@@ -343,6 +425,7 @@ export async function POST(req: NextRequest) {
         updatedField = "tone_of_voice";
         reply = `Entendido! Ajustei meu tom de comunicação para: "${userMessage}".`;
       } else if (detectedTopic === "commercial") {
+        snapshotCfg.commercial_info = userMessage;
         await pool.query(
           "UPDATE assistant_configs SET commercial_info = $2, updated_at = now() WHERE tenant_id = $1",
           [session.tenantId, userMessage],
@@ -362,13 +445,29 @@ export async function POST(req: NextRequest) {
       // Enriquecimento opcional pelo KAIROS Intelligence / provedores configurados
       if (hasAnyIntelligenceProvider()) {
         try {
+          const companyName = snapshotCfg.company_name || ctx.tenantName;
           const remote = await callKairosIntelligence({
             tenantId: session.tenantId,
             role: "kairos_admin",
             userId: session.userId,
             channel: "in_app",
             message: `O dono da empresa pediu a seguinte atualização (${updatedField}): ${userMessage}. Responda de forma curta e amigável confirmando o ajuste.`,
-            context: { updatedField, companyName: cfg.company_name || ctx.tenantName },
+            context: {
+              isInquiry: false,
+              updatedField,
+              companyName,
+              greetingMessage:
+                snapshotCfg.greeting_message?.trim() || buildDefaultGreeting(companyName),
+              servicesSummary: snapshotCfg.services_summary,
+              businessHours: snapshotCfg.business_hours,
+              qualificationQuestions: snapshotCfg.qualification_questions,
+              handoffRules: snapshotCfg.handoff_rules,
+              commercialInfo: snapshotCfg.commercial_info,
+              faq: snapshotCfg.faq,
+              toneOfVoice: snapshotCfg.tone_of_voice,
+              memories,
+              recentHistory,
+            },
           });
           if (remote.reply?.trim()) {
             reply = remote.reply.trim();

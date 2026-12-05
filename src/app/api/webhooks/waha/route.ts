@@ -506,14 +506,15 @@ export async function POST(req: NextRequest) {
       company_name: string;
       services_summary: string;
       business_hours: Record<string, unknown>;
+      qualification_questions: string[];
       handoff_rules: Record<string, unknown>;
       commercial_info: string;
       faq: unknown[];
       tone_of_voice: string;
       greeting_message: string;
     }>(
-      `SELECT company_name, services_summary, business_hours, handoff_rules,
-              commercial_info, faq, tone_of_voice, greeting_message
+      `SELECT company_name, services_summary, business_hours, qualification_questions,
+              handoff_rules, commercial_info, faq, tone_of_voice, greeting_message
        FROM assistant_configs
        WHERE tenant_id = $1
        LIMIT 1`,
@@ -595,11 +596,13 @@ export async function POST(req: NextRequest) {
         companyName: cfg?.company_name ?? "",
         servicesSummary: cfg?.services_summary ?? "",
         businessHours: cfg?.business_hours ?? {},
+        qualificationQuestions: cfg?.qualification_questions ?? [],
         handoffRules: cfg?.handoff_rules ?? {},
         commercialInfo: cfg?.commercial_info ?? "",
         faq: cfg?.faq ?? [],
         toneOfVoice: cfg?.tone_of_voice ?? "cordial e objetivo",
         greetingMessage: cfg?.greeting_message ?? "",
+        isFirstContact: recentHistory.length === 0,
         memories: memRes.rows,
         contactMemories: contactMemRes.rows,
         upcomingAppointments: upcomingApptRes.rows.map((a) => ({

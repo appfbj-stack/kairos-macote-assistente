@@ -46,6 +46,7 @@ interface ChatItem {
 }
 
 const QUICK_TOPICS = [
+  { label: "Ver o que eu falo", topic: "auto" as const, hint: "O que você fala quando um cliente entra em contato?" },
   { label: "Alterar saudação", topic: "greeting" as const, hint: "Mudar mensagem inicial para..." },
   { label: "Serviços oferecidos", topic: "services" as const, hint: "Nossos principais serviços são..." },
   { label: "Horários", topic: "hours" as const, hint: "Atendemos de segunda a sexta..." },
@@ -160,10 +161,19 @@ export default function MeuAssistentePage() {
     setCelebrating(false);
 
     try {
+      const historyPayload = messages.slice(-6).map((m) => ({
+        role: m.role === "user" ? ("user" as const) : ("assistant" as const),
+        content: m.text.slice(0, 1500),
+      }));
+
       const res = await fetch("/api/painel/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: clean, topic: selectedTopicRef.current }),
+        body: JSON.stringify({
+          message: clean,
+          topic: selectedTopicRef.current,
+          history: historyPayload,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -369,7 +379,10 @@ export default function MeuAssistentePage() {
           </div>
           <div>
             <span className="text-slate-400 block">Saudação</span>
-            <span className="text-slate-200">{config.greeting_message || "Padrão automática"}</span>
+            <span className="text-slate-200">
+              {config.greeting_message ||
+                `Olá! Eu sou o KAIROS, assistente virtual da ${config.company_name || "sua empresa"}. Como posso te ajudar hoje? (padrão)`}
+            </span>
           </div>
         </div>
       )}
@@ -411,7 +424,7 @@ export default function MeuAssistentePage() {
           {sending && (
             <div className="flex justify-start">
               <div className="rounded-2xl bg-[#132645] px-4 py-2.5 text-xs text-[#2bff4d] animate-pulse">
-                KAIROS está salvando suas regras...
+                KAIROS está pensando...
               </div>
             </div>
           )}
