@@ -13,6 +13,7 @@ import {
   synthesizeSpeechBuffer,
   transcribeAudioBuffer,
 } from "@/lib/voice/audio-provider";
+import { detectVoiceIntent } from "@/lib/voice/voice-request";
 import {
   analyzeImageBuffer,
   detectWahaImageMedia,
@@ -288,8 +289,11 @@ export async function POST(req: NextRequest) {
     id: string;
     mode: "ai" | "human";
     ai_paused_until: Date | null;
+    voice_mode_enabled: boolean;
   }>(
-    `SELECT id, mode, ai_paused_until FROM conversations
+    `SELECT id, mode, ai_paused_until,
+            COALESCE(voice_mode_enabled, false) AS voice_mode_enabled
+     FROM conversations
      WHERE tenant_id = $1 AND contact_id = $2
      ORDER BY created_at DESC LIMIT 1`,
     [ctx.tenant_id, contactId],
@@ -298,6 +302,7 @@ export async function POST(req: NextRequest) {
   let conversationId = existingConv.rows[0]?.id;
   const convMode = existingConv.rows[0]?.mode ?? "ai";
   const initialPausedUntil = existingConv.rows[0]?.ai_paused_until ?? null;
+  const initialVoiceMode = existingConv.rows[0]?.voice_mode_enabled ?? false;
   if (!conversationId) {
     const newConv = await pool.query<{ id: string }>(
       `INSERT INTO conversations (tenant_id, contact_id, mode, status, unread_count)
@@ -563,6 +568,26 @@ export async function POST(req: NextRequest) {
     ? messageText
     : collectConsecutiveCustomerMessages(orderedHist) || messageText;
 
+  // Pedido explícito de resposta por voz (funciona tanto em texto quanto em áudio transcrito).
+  const voiceIntent = detectVoiceIntent(groupedMessageText);
+
+  // Modo voz da conversa: liga quando o cliente pede e desliga quando ele pede texto de volta.
+  let voiceMode = initialVoiceMode;
+  if (voiceIntent.wantsVoice) {
+    voiceMode = true;
+  } else if (voiceIntent.wantsText) {
+    voiceMode = false;
+  }
+
+  if (voiceMode !== initialVoiceMode) {
+    await pool.query(
+      "UPDATE conversations SET voice_mode_enabled = $3 WHERE id = $1 AND tenant_id = $2",
+      [conversationId, ctx.tenant_id, voiceMode],
+    );
+  }
+
+  const voiceRequested = voiceMode;
+
   let trailingCustomerCount = 0;
   for (let i = orderedHist.length - 1; i >= 0; i -= 1) {
     if (orderedHist[i].sender_type !== "customer") break;
@@ -603,6 +628,7 @@ export async function POST(req: NextRequest) {
         toneOfVoice: cfg?.tone_of_voice ?? "cordial e objetivo",
         greetingMessage: cfg?.greeting_message ?? "",
         isFirstContact: recentHistory.length === 0,
+        replyAsVoice: voiceRequested,
         memories: memRes.rows,
         contactMemories: contactMemRes.rows,
         upcomingAppointments: upcomingApptRes.rows.map((a) => ({
@@ -634,7 +660,9 @@ export async function POST(req: NextRequest) {
     let sent: { externalId: string | null } | null = null;
     let replyStoredBody = finalReply;
 
-    if (ctx.voice_reply_enabled && wasInboundAudio) {
+    // Resposta em voz é SOB DEMANDA: só acontece quando o cliente pede explicitamente.
+    // Sem pedido explícito, a resposta sempre sai em texto.
+    if (ctx.voice_reply_enabled && voiceRequested) {
       const synth = await synthesizeSpeechBuffer(finalReply);
       if (synth.ok) {
         try {

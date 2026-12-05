@@ -301,7 +301,7 @@ export default function ContaPage() {
               }`}
             >
               <Volume2 className="h-4 w-4" />
-              {wa?.voiceReplyEnabled ? "Áudio por voz: Ligado" : "Responder áudios com voz"}
+              {wa?.voiceReplyEnabled ? "Voz sob demanda: Ligada" : "Voz sob demanda: Desligada"}
             </button>
 
             {wa?.status === "connected" && (
@@ -316,6 +316,12 @@ export default function ContaPage() {
               </button>
             )}
           </div>
+
+          <p className="text-[11px] text-slate-400">
+            O KAIROS responde sempre em texto. Quando o cliente pedir explicitamente (ex.:
+            &quot;me responda falando&quot;), ele responde em áudio — desde que a voz sob demanda
+            esteja ligada.
+          </p>
         </div>
 
         {qrBase64 && (
