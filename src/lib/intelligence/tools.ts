@@ -15,7 +15,7 @@ export const createAppointmentSchema = z.object({
   starts_at_iso: z.string().trim().min(10).max(64),
   duration_minutes: z.number().int().min(15).max(480).optional().default(60),
   notes: z.string().trim().max(500).optional().default(""),
-  auto_reminder_minutes_before: z.number().int().min(10).max(10080).optional().default(120),
+  auto_reminder_minutes_before: z.number().int().min(10).max(43200).optional().default(120),
 });
 
 export const cancelAppointmentSchema = z.object({
@@ -373,12 +373,17 @@ export async function executeAgentActions(
           action.auto_reminder_minutes_before ?? 120,
         );
         if (reminderAt && ctx.contactPhone) {
+          const dateText = startsAt.toLocaleDateString("pt-BR", {
+            day: "2-digit",
+            month: "2-digit",
+            timeZone: "America/Sao_Paulo",
+          });
           const timeText = startsAt.toLocaleTimeString("pt-BR", {
             hour: "2-digit",
             minute: "2-digit",
             timeZone: "America/Sao_Paulo",
           });
-          const reminderText = `Olá${ctx.contactName ? `, ${ctx.contactName}` : ""}! Passando para lembrar do seu compromisso "${action.title}" hoje às ${timeText}. Qualquer imprevisto, me avise por aqui.`;
+          const reminderText = `Olá${ctx.contactName ? `, ${ctx.contactName}` : ""}! Passando para lembrar do seu compromisso "${action.title}" no dia ${dateText} às ${timeText}. Qualquer imprevisto, me avise por aqui.`;
           await pool.query(
             `INSERT INTO reminders (tenant_id, contact_id, conversation_id, appointment_id, target_phone, message, send_at, status)
              VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')`,

@@ -47,6 +47,11 @@ interface ChatItem {
 
 const QUICK_TOPICS = [
   { label: "Ver o que eu falo", topic: "auto" as const, hint: "O que você fala quando um cliente entra em contato?" },
+  {
+    label: "Agendar / Lembrete",
+    topic: "schedule" as const,
+    hint: "Guarde na minha agenda dia 01/10 às 08:00: compromisso e me lembre 1 dia antes",
+  },
   { label: "Alterar saudação", topic: "greeting" as const, hint: "Mudar mensagem inicial para..." },
   { label: "Serviços oferecidos", topic: "services" as const, hint: "Nossos principais serviços são..." },
   { label: "Horários", topic: "hours" as const, hint: "Atendemos de segunda a sexta..." },

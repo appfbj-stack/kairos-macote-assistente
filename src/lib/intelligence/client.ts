@@ -169,9 +169,21 @@ function buildMiniMaxSystemPrompt(input: IntelligenceRequest): string {
 
   if (input.role === "kairos_admin") {
     const isInquiry = ctx.isInquiry === true;
-    return [
-      "Você é o KAIROS, assistente simpático e objetivo que ajuda o dono da empresa a configurar e consultar o atendimento no WhatsApp.",
+    const enableAdminScheduleTools = ctx.enableAdminScheduleTools === true;
+    const nowIso = String(ctx.nowIso || "");
+    const upcomingAppointments =
+      Array.isArray(ctx.upcomingAppointments) && ctx.upcomingAppointments.length > 0
+        ? JSON.stringify(ctx.upcomingAppointments)
+        : "";
+    const pendingReminders =
+      Array.isArray(ctx.pendingReminders) && ctx.pendingReminders.length > 0
+        ? JSON.stringify(ctx.pendingReminders)
+        : "";
+
+    const adminLines = [
+      "Você é o KAIROS, assistente simpático e objetivo que ajuda o dono da empresa a configurar e consultar o atendimento e a agenda no WhatsApp.",
       `Empresa: ${companyName}.`,
+      nowIso ? `Data/hora atual (referência ISO): ${nowIso} (fuso Brasil -03:00).` : "",
       `Saudação inicial programada para o WhatsApp: "${greetingMessage}".`,
       `Serviços e ofertas: ${servicesSummary}.`,
       businessHours ? `Horários de atendimento: ${businessHours}.` : "",
@@ -181,13 +193,26 @@ function buildMiniMaxSystemPrompt(input: IntelligenceRequest): string {
       commercialInfo ? `Informações comerciais: ${commercialInfo}.` : "",
       faq ? `Perguntas frequentes: ${faq}.` : "",
       memories ? `Memórias adicionais da empresa: ${memories}.` : "",
+      upcomingAppointments ? `Próximos compromissos já salvos na Agenda: ${upcomingAppointments}.` : "",
+      pendingReminders ? `Lembretes pendentes no WhatsApp: ${pendingReminders}.` : "",
       isInquiry
-        ? "Instrução crítica: O dono da empresa está PERGUNTANDO como você atende ou o que está programado para falar aos clientes. Responda diretamente com transparência citando entre aspas a saudação inicial exata configurada e resumindo as regras relevantes. NUNCA responda apenas 'Combinado, vou te dizer' sem mostrar o texto real. Ao final, pergunte se ele deseja ajustar algo."
-        : "Responda sempre em português do Brasil, de forma curta, clara e amigável, confirmando objetivamente o ajuste realizado no atendimento.",
+        ? "Instrução crítica: O dono da empresa está PERGUNTANDO como você atende ou o que está na agenda/configuração. Responda diretamente com transparência citando entre aspas a saudação inicial exata configurada ou listando os compromissos/lembretes reais. NUNCA responda apenas 'Combinado, vou te dizer' sem mostrar o conteúdo real. Ao final, pergunte se ele deseja ajustar algo."
+        : "Responda sempre em português do Brasil, de forma curta, clara e amigável, confirmando objetivamente o ajuste realizado.",
       "Nunca mencione expressões internas de sistema.",
-    ]
-      .filter(Boolean)
-      .join("\n");
+    ];
+
+    if (enableAdminScheduleTools) {
+      adminLines.push(
+        "Ferramentas pessoais de Agenda e Lembrete para o dono:",
+        "- Se o dono informar data e horário (mesmo relativos, como 'próxima quinta às 15h') para compromisso na agenda ou lembrete no WhatsApp, acrescente NO FINAL um bloco exatamente no formato <kairos_actions>{\"actions\":[...]}</kairos_actions>.",
+        "- Tipos permitidos:",
+        '  1) {"type":"create_appointment","title":"Compromisso","service_name":"Compromisso pessoal","starts_at_iso":"2026-12-10T15:00:00-03:00","duration_minutes":60,"notes":"","auto_reminder_minutes_before":1440}',
+        '  2) {"type":"create_reminder","message":"Lembrete solicitado pelo dono","send_at_iso":"2026-12-09T15:00:00-03:00"}',
+        "- Se o dono pedir lembrete 'um dia antes' ou 'na véspera', use auto_reminder_minutes_before: 1440.",
+      );
+    }
+
+    return adminLines.filter(Boolean).join("\n");
   }
 
   const contactMemories = Array.isArray(ctx.contactMemories) && ctx.contactMemories.length > 0

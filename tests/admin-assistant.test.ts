@@ -4,7 +4,10 @@ import {
   extractGreetingValue,
   formatCurrentConfigSummary,
   isAdminConfigInquiry,
+  isAdminScheduleIntent,
+  parseAdminScheduleCommand,
 } from "@/lib/intelligence/admin-assistant";
+import { computeReminderSendAt } from "@/lib/intelligence/tools";
 import { callKairosIntelligence } from "@/lib/intelligence/client";
 
 describe("Admin assistant config inquiry & greeting prompt injection", () => {
@@ -120,5 +123,58 @@ describe("Admin assistant config inquiry & greeting prompt injection", () => {
       'Saudação inicial programada para o WhatsApp: "Oi, eu sou o KAIROS, seu assistente da Kairos Tecnologia!".',
     );
     expect(promptsCaptured[1]).toContain("NUNCA responda apenas 'Combinado, vou te dizer'");
+  });
+
+  it("parses Portuguese personal appointments, 1-day-before reminders, and schedule vs inquiry intent", () => {
+    expect(
+      isAdminScheduleIntent(
+        "Eu quero que você guarde para mim na minha agenda: dia 01/10 às 8 horas tenho compromisso, me lembre um dia antes",
+      ),
+    ).toBe(true);
+    expect(isAdminScheduleIntent("O que tenho na minha agenda?")).toBe(false);
+    expect(isAdminConfigInquiry("O que tenho na minha agenda?")).toBe(true);
+
+    const now = new Date("2026-12-05T13:30:00Z");
+    const parsedAppt = parseAdminScheduleCommand(
+      "Eu quero que você guarde para mim na minha agenda: dia 01/10 às 8 horas tenho compromisso, me lembre um dia antes",
+      now,
+    );
+    expect(parsedAppt).not.toBeNull();
+    expect(parsedAppt?.kind).toBe("appointment");
+    expect(parsedAppt?.startsAt.toISOString()).toBe(
+      new Date("2027-10-01T08:00:00-03:00").toISOString(),
+    );
+    expect(parsedAppt?.reminderMinutesBefore).toBe(1440);
+    const reminderAt = computeReminderSendAt(
+      parsedAppt!.startsAt,
+      parsedAppt!.reminderMinutesBefore,
+      now,
+    );
+    expect(reminderAt?.toISOString()).toBe(
+      new Date("2027-09-30T08:00:00-03:00").toISOString(),
+    );
+
+    const parsedReminder = parseAdminScheduleCommand(
+      "Me lembre amanhã às 09:30 de enviar proposta no 15991710080",
+      now,
+    );
+    expect(parsedReminder).not.toBeNull();
+    expect(parsedReminder?.kind).toBe("reminder_only");
+    expect(parsedReminder?.startsAt.toISOString()).toBe(
+      new Date("2026-12-06T09:30:00-03:00").toISOString(),
+    );
+    expect(parsedReminder?.explicitPhone).toBe("5515991710080");
+    expect(parsedReminder?.title).toContain("Enviar proposta");
+
+    const parsedMonth = parseAdminScheduleCommand(
+      "Agendar reunião dia 15 de outubro às 14h30 com aviso 2 horas antes",
+      now,
+    );
+    expect(parsedMonth).not.toBeNull();
+    expect(parsedMonth?.kind).toBe("appointment");
+    expect(parsedMonth?.startsAt.toISOString()).toBe(
+      new Date("2027-10-15T14:30:00-03:00").toISOString(),
+    );
+    expect(parsedMonth?.reminderMinutesBefore).toBe(120);
   });
 });

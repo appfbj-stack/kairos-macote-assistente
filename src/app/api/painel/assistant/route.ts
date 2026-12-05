@@ -12,9 +12,17 @@ import {
 import {
   buildDefaultGreeting,
   extractGreetingValue,
+  formatBrDateTime,
   formatCurrentConfigSummary,
   isAdminConfigInquiry,
+  isAdminScheduleIntent,
+  parseAdminScheduleCommand,
 } from "@/lib/intelligence/admin-assistant";
+import {
+  computeReminderSendAt,
+  hasAppointmentConflict,
+} from "@/lib/intelligence/tools";
+import { normalizeWhatsAppPhone } from "@/lib/whatsapp/adapter";
 
 export const dynamic = "force-dynamic";
 
@@ -81,6 +89,7 @@ const chatSchema = z.object({
       "faq",
       "tone",
       "task",
+      "schedule",
     ])
     .optional(),
   history: z
@@ -193,7 +202,7 @@ export async function POST(req: NextRequest) {
     }
 
     const pool = getPool();
-    const [cfgRes, memRes] = await Promise.all([
+    const [cfgRes, memRes, upcomingApptRes, pendingRemindersRes] = await Promise.all([
       pool.query<AssistantConfigRow>(
         `SELECT company_name, services_summary, business_hours, qualification_questions,
                 handoff_rules, commercial_info, faq, tone_of_voice, greeting_message
@@ -210,7 +219,38 @@ export async function POST(req: NextRequest) {
          LIMIT 12`,
         [session.tenantId],
       ),
+      pool.query<{ title: string; starts_at: Date; ends_at: Date; status: string }>(
+        `SELECT title, starts_at, ends_at, status
+         FROM appointments
+         WHERE tenant_id = $1
+           AND status IN ('scheduled', 'confirmed')
+           AND starts_at >= now() - interval '1 hour'
+         ORDER BY starts_at ASC
+         LIMIT 10`,
+        [session.tenantId],
+      ),
+      pool.query<{ message: string; send_at: Date }>(
+        `SELECT message, send_at
+         FROM reminders
+         WHERE tenant_id = $1
+           AND status = 'pending'
+           AND send_at >= now()
+         ORDER BY send_at ASC
+         LIMIT 10`,
+        [session.tenantId],
+      ),
     ]);
+
+    const upcomingAppointments = upcomingApptRes.rows.map((a) => ({
+      title: a.title,
+      startsAt: new Date(a.starts_at),
+      endsAt: new Date(a.ends_at),
+      status: a.status,
+    }));
+    const pendingReminders = pendingRemindersRes.rows.map((r) => ({
+      message: r.message,
+      sendAt: new Date(r.send_at),
+    }));
 
     const cfg: AssistantConfigRow = cfgRes.rows[0] ?? {
       company_name: ctx.tenantName,
@@ -295,7 +335,12 @@ export async function POST(req: NextRequest) {
     } else if (isAdminConfigInquiry(userMessage, topic)) {
       const companyName = cfg.company_name || ctx.tenantName;
       const effectiveGreeting = cfg.greeting_message?.trim() || buildDefaultGreeting(companyName);
-      reply = formatCurrentConfigSummary(cfg, memories);
+      reply = formatCurrentConfigSummary(
+        cfg,
+        memories,
+        upcomingAppointments,
+        pendingReminders,
+      );
 
       if (hasAnyIntelligenceProvider()) {
         try {
@@ -307,6 +352,7 @@ export async function POST(req: NextRequest) {
             message: userMessage,
             context: {
               isInquiry: true,
+              nowIso: new Date().toISOString(),
               companyName,
               greetingMessage: effectiveGreeting,
               servicesSummary: cfg.services_summary,
@@ -317,6 +363,15 @@ export async function POST(req: NextRequest) {
               faq: cfg.faq,
               toneOfVoice: cfg.tone_of_voice,
               memories,
+              upcomingAppointments: upcomingAppointments.map((a) => ({
+                title: a.title,
+                startsAt: a.startsAt.toISOString(),
+                status: a.status,
+              })),
+              pendingReminders: pendingReminders.map((r) => ({
+                message: r.message,
+                sendAt: r.sendAt.toISOString(),
+              })),
               recentHistory,
             },
           });
@@ -336,6 +391,170 @@ export async function POST(req: NextRequest) {
           );
         } catch (aiErr) {
           console.warn("[painel/assistant] fallback local após erro no KAIROS Intelligence:", aiErr);
+        }
+      }
+    } else if (isAdminScheduleIntent(userMessage, topic)) {
+      const tenantId = session.tenantId;
+      const parsedSchedule = parseAdminScheduleCommand(userMessage);
+      const targetPhone = normalizeWhatsAppPhone(
+        parsedSchedule?.explicitPhone || ctx.whatsappPhone || "",
+      );
+
+      async function saveOwnerAppointment(params: {
+        title: string;
+        serviceName: string;
+        startsAt: Date;
+        durationMinutes: number;
+        notes: string;
+        reminderMinutesBefore: number;
+      }): Promise<string> {
+        const endsAt = new Date(params.startsAt.getTime() + params.durationMinutes * 60_000);
+        if (hasAppointmentConflict(upcomingAppointments, params.startsAt, endsAt)) {
+          return `Já existe outro compromisso na sua Agenda próximo a ${formatBrDateTime(params.startsAt)}. Me informe outro dia ou horário para eu agendar sem conflito.`;
+        }
+
+        const apptRes = await pool.query<{ id: string }>(
+          `INSERT INTO appointments (tenant_id, contact_id, conversation_id, title, service_name, starts_at, ends_at, status, notes)
+           VALUES ($1, NULL, NULL, $2, $3, $4, $5, 'scheduled', $6)
+           RETURNING id`,
+          [
+            tenantId,
+            params.title,
+            params.serviceName,
+            params.startsAt,
+            endsAt,
+            params.notes,
+          ],
+        );
+        updatedField = "appointments";
+
+        const reminderAt = computeReminderSendAt(
+          params.startsAt,
+          params.reminderMinutesBefore,
+        );
+        if (reminderAt && targetPhone) {
+          const reminderMessage = `Lembrete KAIROS: você tem "${params.title}" em ${formatBrDateTime(params.startsAt)}.`;
+          await pool.query(
+            `INSERT INTO reminders (tenant_id, contact_id, conversation_id, appointment_id, target_phone, message, send_at, status)
+             VALUES ($1, NULL, NULL, $2, $3, $4, $5, 'pending')`,
+            [
+              tenantId,
+              apptRes.rows[0].id,
+              targetPhone,
+              reminderMessage,
+              reminderAt,
+            ],
+          );
+          updatedField = "appointments_and_reminders";
+          return `Compromisso "${params.title}" salvo na Agenda para ${formatBrDateTime(params.startsAt)}.\nLembrete automático programado no WhatsApp (${targetPhone}) para ${formatBrDateTime(reminderAt)}.\nVocê pode acompanhar tudo na aba Operação.`;
+        }
+
+        if (!targetPhone) {
+          return `Compromisso "${params.title}" salvo na Agenda para ${formatBrDateTime(params.startsAt)}.\nConecte um número em Conta / WhatsApp para eu conseguir disparar o lembrete automático no seu WhatsApp.`;
+        }
+
+        return `Compromisso "${params.title}" salvo na Agenda para ${formatBrDateTime(params.startsAt)}. Você pode acompanhar tudo na aba Operação.`;
+      }
+
+      if (parsedSchedule) {
+        if (parsedSchedule.kind === "appointment") {
+          reply = await saveOwnerAppointment({
+            title: parsedSchedule.title,
+            serviceName: "Compromisso pessoal",
+            startsAt: parsedSchedule.startsAt,
+            durationMinutes: 60,
+            notes: "Agendado via Meu Assistente",
+            reminderMinutesBefore: parsedSchedule.reminderMinutesBefore,
+          });
+        } else if (targetPhone && parsedSchedule.startsAt.getTime() > Date.now()) {
+          await pool.query(
+            `INSERT INTO reminders (tenant_id, contact_id, conversation_id, target_phone, message, send_at, status)
+             VALUES ($1, NULL, NULL, $2, $3, $4, 'pending')`,
+            [
+              session.tenantId,
+              targetPhone,
+              `Lembrete KAIROS: ${parsedSchedule.title}.`,
+              parsedSchedule.startsAt,
+            ],
+          );
+          updatedField = "reminders";
+          reply = `Lembrete salvo para ${formatBrDateTime(parsedSchedule.startsAt)} no WhatsApp (${targetPhone}): "${parsedSchedule.title}". Você pode acompanhar na aba Operação.`;
+        } else if (!targetPhone) {
+          await pool.query(
+            `INSERT INTO tasks (tenant_id, title, description, priority, status, due_at, created_by)
+             VALUES ($1, $2, 'Lembrete criado via Meu Assistente (WhatsApp ainda não conectado).', 'medium', 'open', $3, 'human')`,
+            [session.tenantId, parsedSchedule.title.slice(0, 180), parsedSchedule.startsAt],
+          );
+          updatedField = "tasks";
+          reply = `Anotei "${parsedSchedule.title}" como tarefa com prazo para ${formatBrDateTime(parsedSchedule.startsAt)}. Assim que você conectar seu WhatsApp em Conta / WhatsApp, também passo a enviar o lembrete automático por mensagem.`;
+        } else {
+          reply = "Esse horário já passou. Me informe uma data e horário futuros para eu programar o lembrete.";
+        }
+      } else {
+        let handledByAi = false;
+        if (hasAnyIntelligenceProvider()) {
+          try {
+            const companyName = cfg.company_name || ctx.tenantName;
+            const remote = await callKairosIntelligence({
+              tenantId: session.tenantId,
+              role: "kairos_admin",
+              userId: session.userId,
+              channel: "in_app",
+              message: userMessage,
+              context: {
+                isInquiry: false,
+                enableAdminScheduleTools: true,
+                nowIso: new Date().toISOString(),
+                companyName,
+                greetingMessage: cfg.greeting_message?.trim() || buildDefaultGreeting(companyName),
+                upcomingAppointments: upcomingAppointments.map((a) => ({
+                  title: a.title,
+                  startsAt: a.startsAt.toISOString(),
+                  status: a.status,
+                })),
+                recentHistory,
+              },
+            });
+
+            const actions = remote.actions ?? [];
+            for (const act of actions) {
+              if (act.type === "create_appointment") {
+                const startsAt = new Date(act.starts_at_iso);
+                if (!Number.isNaN(startsAt.getTime())) {
+                  reply = await saveOwnerAppointment({
+                    title: act.title,
+                    serviceName: act.service_name || "Compromisso pessoal",
+                    startsAt,
+                    durationMinutes: act.duration_minutes ?? 60,
+                    notes: act.notes || "Agendado via Meu Assistente",
+                    reminderMinutesBefore: act.auto_reminder_minutes_before ?? 120,
+                  });
+                  handledByAi = true;
+                  break;
+                }
+              } else if (act.type === "create_reminder") {
+                const sendAt = new Date(act.send_at_iso);
+                if (!Number.isNaN(sendAt.getTime()) && sendAt.getTime() > Date.now() && targetPhone) {
+                  await pool.query(
+                    `INSERT INTO reminders (tenant_id, contact_id, conversation_id, target_phone, message, send_at, status)
+                     VALUES ($1, NULL, NULL, $2, $3, $4, 'pending')`,
+                    [session.tenantId, targetPhone, act.message, sendAt],
+                  );
+                  updatedField = "reminders";
+                  reply = `Lembrete salvo para ${formatBrDateTime(sendAt)} no WhatsApp (${targetPhone}): "${act.message}".`;
+                  handledByAi = true;
+                  break;
+                }
+              }
+            }
+          } catch (aiErr) {
+            console.warn("[painel/assistant] fallback agenda IA:", aiErr);
+          }
+        }
+
+        if (!handledByAi) {
+          reply =
+            'Para eu guardar na sua Agenda e programar o lembrete automático, me informe o dia e a hora (por exemplo: "dia 01/10 às 08:00").';
         }
       }
     } else {
