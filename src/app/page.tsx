@@ -611,6 +611,12 @@ export default function LandingPage() {
             <a href="#simulador" className="hover:text-white transition">
               Simulador
             </a>
+            <Link href="/termos" className="hover:text-white transition">
+              Termos de Uso
+            </Link>
+            <Link href="/privacidade" className="hover:text-white transition">
+              Política de Privacidade
+            </Link>
           </div>
         </div>
       </footer>
