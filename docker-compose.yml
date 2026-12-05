@@ -40,6 +40,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # false = build so conclui se typecheck e testes passarem (gate de CI).
+        # true = pula o gate (emergencia).
+        SKIP_VERIFY: ${SKIP_VERIFY:-false}
     restart: unless-stopped
     depends_on:
       kairos-assistente-db:
