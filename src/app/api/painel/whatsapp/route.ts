@@ -3,6 +3,7 @@ import { z } from "zod";
 import { readSessionFromRequest } from "@/lib/auth/session";
 import { getPool } from "@/lib/db";
 import { loadTenantRuntimeContext } from "@/lib/tenant-context";
+import { getVisionCapabilities } from "@/lib/vision/image-provider";
 import { getVoiceCapabilities } from "@/lib/voice/audio-provider";
 import { buildTenantSessionName } from "@/lib/whatsapp/adapter";
 import { WahaGowsAdapter } from "@/lib/whatsapp/waha-gows";
@@ -80,6 +81,7 @@ export async function GET(req: NextRequest) {
       autoReplyEnabled: ctx.autoReplyEnabled,
       voiceReplyEnabled: ctx.voiceReplyEnabled,
       voiceCapabilities: getVoiceCapabilities(),
+      visionCapabilities: getVisionCapabilities(),
       whatsappAllowed: ctx.access.whatsappAllowed,
       billingOnly: ctx.access.billingOnly,
     });

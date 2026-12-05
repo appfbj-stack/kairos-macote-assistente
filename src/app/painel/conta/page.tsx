@@ -30,6 +30,10 @@ interface WhatsAppData {
     sttProviders?: string[];
     ttsProviders?: string[];
   };
+  visionCapabilities?: {
+    visionConfigured: boolean;
+    visionProviders?: string[];
+  };
   whatsappAllowed: boolean;
 }
 
@@ -226,6 +230,15 @@ export default function ContaPage() {
                   {wa.voiceCapabilities.ttsConfigured
                     ? `Voz disponível (${wa.voiceCapabilities.ttsProviders?.join(", ") || "ativa"})`
                     : "Sem síntese configurada"}
+                  {wa.visionCapabilities && (
+                    <>
+                      {" · "}
+                      Visão (fotos/PIX):{" "}
+                      {wa.visionCapabilities.visionConfigured
+                        ? `Pronta (${wa.visionCapabilities.visionProviders?.join(", ") || "ativa"})`
+                        : "Aguardando chave Gemini/OpenRouter/OpenAI"}
+                    </>
+                  )}
                 </p>
               )}
             </div>

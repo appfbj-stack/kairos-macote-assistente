@@ -14,6 +14,10 @@ import {
   transcribeAudioBuffer,
 } from "@/lib/voice/audio-provider";
 import {
+  analyzeImageBuffer,
+  detectWahaImageMedia,
+} from "@/lib/vision/image-provider";
+import {
   collectConsecutiveCustomerMessages,
   computeAiPauseUntil,
   getDebounceMs,
@@ -168,6 +172,10 @@ export async function POST(req: NextRequest) {
   let storedInboundBody = messageText;
   let wasInboundAudio = false;
   let audioTranscriptionUnavailable = false;
+  let wasInboundImage = false;
+  let imageVisionUnavailable = false;
+  let detectedPixReceipt = false;
+  let pixReceiptSummary = "";
 
   if (!fromMe && !messageText && resolvedPhone) {
     const audioInfo = detectWahaAudioMedia(body.payload);
@@ -195,7 +203,41 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  if (!resolvedPhone || (!messageText && !audioTranscriptionUnavailable)) {
+  if (!fromMe && !wasInboundAudio && !audioTranscriptionUnavailable && resolvedPhone) {
+    const imageInfo = detectWahaImageMedia(body.payload);
+    if (imageInfo.isImage) {
+      const downloaded = imageInfo.mediaUrl
+        ? await adapter.downloadMedia(imageInfo.mediaUrl)
+        : null;
+      const caption = imageInfo.caption || messageText;
+      if (downloaded) {
+        const vision = await analyzeImageBuffer(
+          downloaded.buffer,
+          imageInfo.mimetype || downloaded.mimetype,
+          caption,
+        );
+        if (vision.ok) {
+          wasInboundImage = true;
+          detectedPixReceipt = vision.isPixReceipt;
+          pixReceiptSummary = vision.description;
+          messageText = `${caption ? `Legenda do cliente: ${caption}\n` : ""}Análise visual da imagem enviada pelo cliente: ${vision.description}`;
+          storedInboundBody = `[Imagem analisada${vision.isPixReceipt ? " · Comprovante PIX" : ""}]: ${caption ? `${caption} — ` : ""}${vision.description}`;
+        } else if (!messageText) {
+          imageVisionUnavailable = true;
+          storedInboundBody = "[Imagem recebida]";
+        } else {
+          storedInboundBody = `[Imagem recebida]: ${messageText}`;
+        }
+      } else if (!messageText) {
+        imageVisionUnavailable = true;
+        storedInboundBody = "[Imagem recebida]";
+      } else {
+        storedInboundBody = `[Imagem recebida]: ${messageText}`;
+      }
+    }
+  }
+
+  if (!resolvedPhone || (!messageText && !audioTranscriptionUnavailable && !imageVisionUnavailable)) {
     console.info("[webhooks/waha] ignored message", {
       sessionName,
       event: body.event,
@@ -318,6 +360,14 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  if (detectedPixReceipt) {
+    await pool.query(
+      `INSERT INTO tasks (tenant_id, contact_id, conversation_id, title, description, priority, status, created_by)
+       VALUES ($1, $2, $3, 'Conferir comprovante PIX recebido', $4, 'high', 'open', 'ai')`,
+      [ctx.tenant_id, contactId, conversationId, pixReceiptSummary.slice(0, 500)],
+    );
+  }
+
   // Gate 1: Ciclo de vida (bloqueia automaticamente após 10 dias sem contratação).
   const access = evaluateTenantAccess({
     status: ctx.tenant_status,
@@ -364,6 +414,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ai_executed: false, reason: "audio_stt_unavailable" });
   }
 
+  if (imageVisionUnavailable) {
+    const fallbackImageReply =
+      "Recebi sua imagem! Para eu te responder rapidinho agora, pode me escrever em texto o que você precisa sobre essa foto?";
+    try {
+      const sentFallback = await adapter.sendText(sessionName, canonicalPhone, fallbackImageReply);
+      await pool.query(
+        `INSERT INTO messages (tenant_id, conversation_id, sender_type, body, external_id)
+         VALUES ($1, $2, 'ai', $3, $4)`,
+        [ctx.tenant_id, conversationId, fallbackImageReply, sentFallback.externalId],
+      );
+    } catch (fallbackErr) {
+      console.warn("[webhooks/waha] erro ao enviar fallback de imagem:", fallbackErr);
+    }
+    return NextResponse.json({ ok: true, ai_executed: false, reason: "image_vision_unavailable" });
+  }
+
   // Gate 2: Controle de consumo mensal de IA por plano.
   const usageRes = await pool.query<{
     messages: string;
@@ -402,7 +468,8 @@ export async function POST(req: NextRequest) {
   // Debounce de 4s para agrupar mensagens picadas do mesmo cliente numa única resposta.
   const currentMessageId = msgInsert.rows[0].id;
   const debounceMs = getDebounceMs();
-  if (debounceMs > 0 && !wasInboundAudio) {
+  const isMediaMessage = wasInboundAudio || wasInboundImage;
+  if (debounceMs > 0 && !isMediaMessage) {
     await new Promise((resolve) => setTimeout(resolve, debounceMs));
 
     const [latestMsgRes, convRecheckRes] = await Promise.all([
@@ -491,7 +558,7 @@ export async function POST(req: NextRequest) {
 
   const cfg = cfgRes.rows[0];
   const orderedHist = histRes.rows.slice().reverse();
-  const groupedMessageText = wasInboundAudio
+  const groupedMessageText = isMediaMessage
     ? messageText
     : collectConsecutiveCustomerMessages(orderedHist) || messageText;
 
@@ -503,7 +570,7 @@ export async function POST(req: NextRequest) {
   }
 
   const priorHistoryRows =
-    !wasInboundAudio && trailingCustomerCount > 0
+    !isMediaMessage && trailingCustomerCount > 0
       ? orderedHist.slice(0, orderedHist.length - trailingCustomerCount)
       : orderedHist;
 
