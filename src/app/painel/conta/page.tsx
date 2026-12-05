@@ -225,7 +225,7 @@ export default function ContaPage() {
                   Áudios no WhatsApp:{" "}
                   {wa.voiceCapabilities.sttConfigured
                     ? `Transcrição pronta (${wa.voiceCapabilities.sttProviders?.join(", ") || "ativa"})`
-                    : "Aguardando chave Gemini/OpenRouter/OpenAI"}{" "}
+                    : "Aguardando chave MiniMax/Gemini/OpenRouter/OpenAI"}{" "}
                   ·{" "}
                   {wa.voiceCapabilities.ttsConfigured
                     ? `Voz disponível (${wa.voiceCapabilities.ttsProviders?.join(", ") || "ativa"})`
@@ -236,7 +236,7 @@ export default function ContaPage() {
                       Visão (fotos/PIX):{" "}
                       {wa.visionCapabilities.visionConfigured
                         ? `Pronta (${wa.visionCapabilities.visionProviders?.join(", ") || "ativa"})`
-                        : "Aguardando chave Gemini/OpenRouter/OpenAI"}
+                        : "Aguardando chave MiniMax/Gemini/OpenRouter/OpenAI"}
                     </>
                   )}
                 </p>

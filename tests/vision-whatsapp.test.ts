@@ -55,6 +55,7 @@ describe("KAIROS WhatsApp Image & PIX Vision (Phase 4)", () => {
       geminiApiKey: "",
       openrouterApiKey: "",
       openaiApiKey: "",
+      minimaxApiKey: "",
     });
     expect(noKey).toEqual({ ok: false, reason: "no_vision_provider_configured" });
 
@@ -149,6 +150,47 @@ describe("KAIROS WhatsApp Image & PIX Vision (Phase 4)", () => {
       provider: "openai",
       isPixReceipt: false,
       description: "Receita médica solicitando exame de sangue.",
+    });
+
+    // 4) MiniMax vision fallback stripping <think> tags and detecting PIX receipt
+    const mmFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe("https://api.minimax.io/v1/chat/completions");
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+        model?: string;
+        messages?: Array<{
+          content?: Array<{ type?: string; image_url?: { url?: string } }>;
+        }>;
+      };
+      expect(parsed.model).toBe("MiniMax-M3.1-Flash");
+      expect(parsed.messages?.[0]?.content?.[1]?.image_url?.url).toContain("data:image/jpeg;base64,");
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  "<think>Verificando imagem de comprovante.</think>[COMPROVANTE PIX] Valor R$ 97,00 pago em 05/12/2026.",
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const mmRes = await analyzeImageBuffer(buf, "image/jpeg", "Comprovante", {
+      geminiApiKey: "",
+      openrouterApiKey: "",
+      openaiApiKey: "",
+      minimaxApiKey: "mm-vision-key",
+      minimaxVisionModel: "MiniMax-M3.1-Flash",
+      fetchImpl: mmFetch,
+    });
+    expect(mmRes).toEqual({
+      ok: true,
+      provider: "minimax",
+      isPixReceipt: true,
+      description: "[COMPROVANTE PIX] Valor R$ 97,00 pago em 05/12/2026.",
     });
   });
 });

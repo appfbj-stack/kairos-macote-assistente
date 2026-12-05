@@ -47,6 +47,7 @@ describe("KAIROS Voice & WhatsApp Audio (Phase 2)", () => {
       geminiApiKey: "",
       openaiApiKey: "",
       openrouterApiKey: "",
+      minimaxApiKey: "",
     });
     expect(noKey).toEqual({ ok: false, reason: "no_stt_provider_configured" });
 
@@ -117,6 +118,36 @@ describe("KAIROS Voice & WhatsApp Audio (Phase 2)", () => {
       ok: true,
       text: "Transcrição via OpenRouter",
       provider: "openrouter_audio",
+    });
+
+    // MiniMax Speech-to-Text (ASR) endpoint
+    const mmAsrFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe("https://api.minimax.io/v1/speech_to_text");
+      expect(init?.body).toBeInstanceOf(FormData);
+      const form = init?.body as FormData;
+      expect(form.get("model")).toBe("asr-1.0");
+      expect(form.get("response_format")).toBe("json");
+      expect(form.get("stream")).toBe("false");
+      return new Response(
+        JSON.stringify({
+          text: "Oi, gostaria de confirmar meu horário para sexta.",
+          base_resp: { status_code: 0, status_msg: "success" },
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const mmAsrRes = await transcribeAudioBuffer(buf, "audio/ogg; codecs=opus", {
+      geminiApiKey: "",
+      openaiApiKey: "",
+      openrouterApiKey: "",
+      minimaxApiKey: "mm-asr-key",
+      fetchImpl: mmAsrFetch,
+    });
+    expect(mmAsrRes).toEqual({
+      ok: true,
+      text: "Oi, gostaria de confirmar meu horário para sexta.",
+      provider: "minimax_asr",
     });
   });
 

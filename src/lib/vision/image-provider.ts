@@ -63,6 +63,9 @@ export interface VisionOptions {
   openrouterVisionModel?: string;
   openaiApiKey?: string;
   openaiModel?: string;
+  minimaxApiKey?: string;
+  minimaxBaseUrl?: string;
+  minimaxVisionModel?: string;
   fetchImpl?: typeof fetch;
 }
 
@@ -71,11 +74,15 @@ export type VisionResult =
       ok: true;
       description: string;
       isPixReceipt: boolean;
-      provider: "gemini" | "openrouter" | "openai";
+      provider: "gemini" | "openrouter" | "openai" | "minimax";
     }
   | { ok: false; reason: string };
 
 const PIX_RECEIPT_REGEX = /\[comprovante\s*pix\]|comprovante\s+de\s+(pix|transfer|pagament)/i;
+
+function stripThinkTags(text: string): string {
+  return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+}
 
 function buildVisionPrompt(caption?: string): string {
   const cleanCaption = caption?.trim();
@@ -112,8 +119,9 @@ export async function analyzeImageBuffer(
   const geminiKey = (options?.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
   const openrouterKey = (options?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY ?? "").trim();
   const openaiKey = (options?.openaiApiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
+  const minimaxKey = (options?.minimaxApiKey ?? process.env.MINIMAX_API_KEY ?? "").trim();
 
-  if (!geminiKey && !openrouterKey && !openaiKey) {
+  if (!geminiKey && !openrouterKey && !openaiKey && !minimaxKey) {
     return { ok: false, reason: "no_vision_provider_configured" };
   }
 
@@ -277,6 +285,70 @@ export async function analyzeImageBuffer(
     }
   }
 
+  if (minimaxKey) {
+    try {
+      const baseUrl = (
+        options?.minimaxBaseUrl ??
+        process.env.MINIMAX_BASE_URL ??
+        "https://api.minimax.io/v1"
+      )
+        .trim()
+        .replace(/\/+$/, "");
+      const envModel = (process.env.MINIMAX_MODEL ?? "").trim();
+      const model = (
+        options?.minimaxVisionModel ??
+        process.env.MINIMAX_VISION_MODEL ??
+        (/m3|m4/i.test(envModel) ? envModel : "MiniMax-M3.1-Flash")
+      ).trim();
+
+      const res = await fetchFn(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${minimaxKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                { type: "image_url", image_url: { url: `data:${cleanMime};base64,${b64}` } },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(25_000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+          base_resp?: { status_code?: number; status_msg?: string };
+        };
+        if (json.base_resp?.status_code && json.base_resp.status_code !== 0) {
+          lastReason = json.base_resp.status_msg || `minimax_status_${json.base_resp.status_code}`;
+        } else {
+          const description = stripThinkTags(json.choices?.[0]?.message?.content ?? "");
+          if (description) {
+            return {
+              ok: true,
+              description,
+              isPixReceipt: PIX_RECEIPT_REGEX.test(description),
+              provider: "minimax",
+            };
+          }
+          lastReason = "minimax_empty_vision";
+        }
+      } else {
+        lastReason = `minimax_http_${res.status}`;
+      }
+    } catch (err) {
+      lastReason = err instanceof Error ? err.message : "minimax_vision_error";
+    }
+  }
+
   return { ok: false, reason: lastReason };
 }
 
@@ -288,6 +360,7 @@ export function getVisionCapabilities(): {
   if ((process.env.GEMINI_API_KEY ?? "").trim()) visionProviders.push("Gemini");
   if ((process.env.OPENROUTER_API_KEY ?? "").trim()) visionProviders.push("OpenRouter");
   if ((process.env.OPENAI_API_KEY ?? "").trim()) visionProviders.push("OpenAI");
+  if ((process.env.MINIMAX_API_KEY ?? "").trim()) visionProviders.push("MiniMax");
   return {
     visionConfigured: visionProviders.length > 0,
     visionProviders,

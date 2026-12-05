@@ -57,11 +57,17 @@ export interface SttOptions {
   openrouterApiKey?: string;
   openrouterBaseUrl?: string;
   openrouterAudioModel?: string;
+  minimaxApiKey?: string;
+  minimaxBaseUrl?: string;
   fetchImpl?: typeof fetch;
 }
 
 export type SttResult =
-  | { ok: true; text: string; provider: "gemini" | "openai_whisper" | "openrouter_audio" }
+  | {
+      ok: true;
+      text: string;
+      provider: "gemini" | "openai_whisper" | "openrouter_audio" | "minimax_asr";
+    }
   | { ok: false; reason: string };
 
 function mapAudioMimeToFormat(cleanMime: string): "ogg" | "mp3" | "wav" | "m4a" {
@@ -90,8 +96,9 @@ export async function transcribeAudioBuffer(
   const geminiKey = (options?.geminiApiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
   const openaiKey = (options?.openaiApiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
   const openrouterKey = (options?.openrouterApiKey ?? process.env.OPENROUTER_API_KEY ?? "").trim();
+  const minimaxKey = (options?.minimaxApiKey ?? process.env.MINIMAX_API_KEY ?? "").trim();
 
-  if (!geminiKey && !openaiKey && !openrouterKey) {
+  if (!geminiKey && !openaiKey && !openrouterKey && !minimaxKey) {
     return { ok: false, reason: "no_stt_provider_configured" };
   }
 
@@ -238,6 +245,54 @@ export async function transcribeAudioBuffer(
       }
     } catch (err) {
       lastReason = err instanceof Error ? err.message : "openrouter_stt_error";
+    }
+  }
+
+  if (minimaxKey) {
+    try {
+      const minimaxBase = (
+        options?.minimaxBaseUrl ??
+        process.env.MINIMAX_BASE_URL ??
+        "https://api.minimax.io/v1"
+      )
+        .trim()
+        .replace(/\/+$/, "");
+      const ext = mapAudioMimeToFormat(cleanMime);
+      const form = new FormData();
+      form.append("model", "asr-1.0");
+      form.append("response_format", "json");
+      form.append("stream", "false");
+      form.append("file", new Blob([new Uint8Array(buffer)], { type: cleanMime }), `audio.${ext}`);
+
+      const res = await fetchFn(`${minimaxBase}/speech_to_text`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${minimaxKey}`,
+          language: "pt",
+        },
+        body: form,
+        signal: AbortSignal.timeout(25_000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          text?: string;
+          data?: { text?: string };
+          base_resp?: { status_code?: number; status_msg?: string };
+        };
+        if (json.base_resp?.status_code && json.base_resp.status_code !== 0) {
+          lastReason = json.base_resp.status_msg || `minimax_asr_status_${json.base_resp.status_code}`;
+        } else {
+          const text = (json.text ?? json.data?.text ?? "").trim();
+          if (text) {
+            return { ok: true, text, provider: "minimax_asr" };
+          }
+          lastReason = "minimax_empty_transcription";
+        }
+      } else {
+        lastReason = `minimax_asr_http_${res.status}`;
+      }
+    } catch (err) {
+      lastReason = err instanceof Error ? err.message : "minimax_stt_error";
     }
   }
 
@@ -388,6 +443,7 @@ export function getVoiceCapabilities(): {
   if (hasGemini) sttProviders.push("Gemini");
   if (hasOpenAi) sttProviders.push("OpenAI");
   if (hasOpenRouter) sttProviders.push("OpenRouter");
+  if (hasMiniMax) sttProviders.push("MiniMax");
 
   const ttsProviders: string[] = [];
   if (hasOpenAi) ttsProviders.push("OpenAI");

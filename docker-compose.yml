@@ -70,6 +70,7 @@ services:
       MINIMAX_API_KEY: ${MINIMAX_API_KEY:-}
       MINIMAX_BASE_URL: ${MINIMAX_BASE_URL:-https://api.minimax.io/v1}
       MINIMAX_MODEL: ${MINIMAX_MODEL:-MiniMax-M3.1-Flash}
+      MINIMAX_VISION_MODEL: ${MINIMAX_VISION_MODEL:-MiniMax-M3.1-Flash}
       MINIMAX_VOICE_ID: ${MINIMAX_VOICE_ID:-Portuguese_CalmWoman}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
