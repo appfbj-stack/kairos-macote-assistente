@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { readSessionFromRequest } from "@/lib/auth/session";
 import { getPool } from "@/lib/db";
+import { loadTenantRuntimeContext } from "@/lib/tenant-context";
+import { checkTenantAiQuota } from "@/lib/usage/guard";
+import { loadTenantMonthlyUsage } from "@/lib/usage/quota-db";
 import {
   callKairosIntelligence,
   hasAnyIntelligenceProvider,
@@ -170,31 +173,58 @@ export async function POST(
 
     if (msgRes.rows.length > 0 && hasAnyIntelligenceProvider()) {
       try {
-        const transcript = msgRes.rows
-          .map((m) => `${m.sender_type === "customer" ? "Cliente" : "Atendente"}: ${m.body}`)
-          .join("\n")
-          .slice(0, 3000);
-        const ai = await callKairosIntelligence({
-          tenantId: session.tenantId,
-          role: "kairos_admin",
-          userId: session.userId,
-          channel: "in_app",
-          message:
-            `Analise esta conversa e devolva APENAS um JSON puro com as chaves: ` +
-            `{"summary":"...","customer_intent":"...","sentiment":"${REPORT_SENTIMENTS.join("|")}","outcome":"${REPORT_OUTCOMES.join("|")}","next_action":"..."}.\n\nConversa:\n${transcript}`,
-          context: { companyName: conv.contact_name || conv.contact_phone },
-        });
-        const jsonMatch = ai.reply.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          const parsedAi = updateConversationReportSchema
-            .omit({ type: true })
-            .safeParse(JSON.parse(jsonMatch[0]));
-          if (parsedAi.success) {
-            reportData.summary = parsedAi.data.summary;
-            reportData.customer_intent = parsedAi.data.customer_intent;
-            reportData.sentiment = parsedAi.data.sentiment;
-            reportData.outcome = parsedAi.data.outcome;
-            reportData.next_action = parsedAi.data.next_action;
+        const ctx = await loadTenantRuntimeContext(session.tenantId, session.userId);
+        const monthlyUsage = ctx ? await loadTenantMonthlyUsage(pool, session.tenantId) : null;
+        const quota = ctx && monthlyUsage
+          ? checkTenantAiQuota(
+              {
+                maxMessagesMonth: ctx.maxMessagesMonth,
+                maxTokensMonth: ctx.maxTokensMonth,
+                maxAgentRunsMonth: ctx.maxAgentRunsMonth,
+                maxToolCallsMonth: ctx.maxToolCallsMonth,
+              },
+              monthlyUsage,
+            )
+          : { allowed: false, exceededMetric: "tokens" as const };
+
+        if (ctx?.access.aiAllowed && quota.allowed) {
+          const transcript = msgRes.rows
+            .map((m) => `${m.sender_type === "customer" ? "Cliente" : "Atendente"}: ${m.body}`)
+            .join("\n")
+            .slice(0, 3000);
+          const ai = await callKairosIntelligence({
+            tenantId: session.tenantId,
+            role: "kairos_admin",
+            userId: session.userId,
+            channel: "in_app",
+            message:
+              `Analise esta conversa e devolva APENAS um JSON puro com as chaves: ` +
+              `{"summary":"...","customer_intent":"...","sentiment":"${REPORT_SENTIMENTS.join("|")}","outcome":"${REPORT_OUTCOMES.join("|")}","next_action":"..."}.\n\nConversa:\n${transcript}`,
+            context: { companyName: conv.contact_name || conv.contact_phone },
+          });
+          await pool.query(
+            `INSERT INTO ai_usage_ledger (tenant_id, source, model, prompt_tokens, completion_tokens, tool_calls)
+             VALUES ($1, 'conversation_report', $2, $3, $4, $5)`,
+            [
+              session.tenantId,
+              ai.model ?? "kairos-intelligence",
+              ai.promptTokens ?? 0,
+              ai.completionTokens ?? 0,
+              ai.toolCalls ?? 0,
+            ],
+          );
+          const jsonMatch = ai.reply.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsedAi = updateConversationReportSchema
+              .omit({ type: true })
+              .safeParse(JSON.parse(jsonMatch[0]));
+            if (parsedAi.success) {
+              reportData.summary = parsedAi.data.summary;
+              reportData.customer_intent = parsedAi.data.customer_intent;
+              reportData.sentiment = parsedAi.data.sentiment;
+              reportData.outcome = parsedAi.data.outcome;
+              reportData.next_action = parsedAi.data.next_action;
+            }
           }
         }
       } catch {

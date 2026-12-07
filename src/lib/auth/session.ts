@@ -64,7 +64,14 @@ export function verifySessionToken(
   try {
     const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as SessionPayload;
     const now = options?.nowSeconds ?? Math.floor(Date.now() / 1000);
-    if (!parsed.userId || !parsed.tenantId || typeof parsed.exp !== "number" || parsed.exp <= now) {
+    if (
+      !parsed.userId ||
+      !parsed.tenantId ||
+      (parsed.role !== "owner" && parsed.role !== "member") ||
+      typeof parsed.isPlatformAdmin !== "boolean" ||
+      typeof parsed.exp !== "number" ||
+      parsed.exp <= now
+    ) {
       return null;
     }
     return parsed;

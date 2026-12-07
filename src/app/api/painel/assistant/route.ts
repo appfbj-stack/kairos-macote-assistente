@@ -22,6 +22,9 @@ import {
   computeReminderSendAt,
   hasAppointmentConflict,
 } from "@/lib/intelligence/tools";
+import { checkRateLimit } from "@/lib/security/rate-limit";
+import { checkTenantAiQuota } from "@/lib/usage/guard";
+import { loadTenantMonthlyUsage } from "@/lib/usage/quota-db";
 import { normalizeWhatsAppPhone } from "@/lib/whatsapp/adapter";
 
 export const dynamic = "force-dynamic";
@@ -201,8 +204,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "tenant_not_found" }, { status: 404 });
     }
 
+    const rate = checkRateLimit(`assistant:tenant:${session.tenantId}`, 30, 5 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          error: "rate_limited",
+          reply: "Muitas mensagens em sequência. Aguarde alguns instantes e tente novamente.",
+        },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
+      );
+    }
+
+    if (ctx.access.billingOnly) {
+      return NextResponse.json(
+        {
+          error: "billing_required",
+          reply:
+            "Seu período de teste expirou. Escolha um plano em Conta / Plano para continuar usando o KAIROS.",
+        },
+        { status: 402 },
+      );
+    }
+
     const pool = getPool();
-    const [cfgRes, memRes, upcomingApptRes, pendingRemindersRes] = await Promise.all([
+    const [cfgRes, memRes, upcomingApptRes, pendingRemindersRes, monthlyUsage] = await Promise.all([
       pool.query<AssistantConfigRow>(
         `SELECT company_name, services_summary, business_hours, qualification_questions,
                 handoff_rules, commercial_info, faq, tone_of_voice, greeting_message
@@ -239,7 +264,20 @@ export async function POST(req: NextRequest) {
          LIMIT 10`,
         [session.tenantId],
       ),
+      loadTenantMonthlyUsage(pool, session.tenantId),
     ]);
+
+    const quotaCheck = checkTenantAiQuota(
+      {
+        maxMessagesMonth: ctx.maxMessagesMonth,
+        maxTokensMonth: ctx.maxTokensMonth,
+        maxAgentRunsMonth: ctx.maxAgentRunsMonth,
+        maxToolCallsMonth: ctx.maxToolCallsMonth,
+      },
+      monthlyUsage,
+    );
+    const aiQuotaAllowed = ctx.access.aiAllowed && quotaCheck.allowed;
+    const quotaExceeded = !quotaCheck.allowed;
 
     const upcomingAppointments = upcomingApptRes.rows.map((a) => ({
       title: a.title,
@@ -342,7 +380,7 @@ export async function POST(req: NextRequest) {
         pendingReminders,
       );
 
-      if (hasAnyIntelligenceProvider()) {
+      if (aiQuotaAllowed && hasAnyIntelligenceProvider()) {
         try {
           const remote = await callKairosIntelligence({
             tenantId: session.tenantId,
@@ -392,6 +430,8 @@ export async function POST(req: NextRequest) {
         } catch (aiErr) {
           console.warn("[painel/assistant] fallback local após erro no KAIROS Intelligence:", aiErr);
         }
+      } else if (quotaExceeded) {
+        reply = `${reply}\n\nAviso: o limite mensal de tokens do seu teste/plano foi atingido. Assine ou faça upgrade em Conta / Plano para continuar usando a IA.`;
       }
     } else if (isAdminScheduleIntent(userMessage, topic)) {
       const tenantId = session.tenantId;
@@ -492,7 +532,7 @@ export async function POST(req: NextRequest) {
         }
       } else {
         let handledByAi = false;
-        if (hasAnyIntelligenceProvider()) {
+        if (aiQuotaAllowed && hasAnyIntelligenceProvider()) {
           try {
             const companyName = cfg.company_name || ctx.tenantName;
             const remote = await callKairosIntelligence({
@@ -662,7 +702,7 @@ export async function POST(req: NextRequest) {
       }
 
       // Enriquecimento opcional pelo KAIROS Intelligence / provedores configurados
-      if (hasAnyIntelligenceProvider()) {
+      if (aiQuotaAllowed && hasAnyIntelligenceProvider()) {
         try {
           const companyName = snapshotCfg.company_name || ctx.tenantName;
           const remote = await callKairosIntelligence({
@@ -705,6 +745,8 @@ export async function POST(req: NextRequest) {
         } catch (aiErr) {
           console.warn("[painel/assistant] fallback local após erro no KAIROS Intelligence:", aiErr);
         }
+      } else if (quotaExceeded) {
+        reply = `${reply}\n\n(Aviso: o limite de tokens do seu período de teste/plano foi atingido. Assine um plano em Conta / Plano para liberar novas respostas de IA.)`;
       }
     }
 
@@ -724,6 +766,7 @@ export async function POST(req: NextRequest) {
       reply,
       updatedField,
       onboardingCompleted,
+      quotaExceeded,
       stepIndex: computeCurrentStep(updatedConfig, onboardingCompleted),
       config: updatedConfig,
     });

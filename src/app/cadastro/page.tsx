@@ -33,7 +33,9 @@ export default function CadastroPage() {
 
       const data = await res.json();
       if (!res.ok) {
-        if (data.error === "email_already_registered") {
+        if (res.status === 429) {
+          setError("Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente.");
+        } else if (data.error === "email_already_registered") {
           setError("Este e-mail já está cadastrado. Tente entrar na sua conta.");
         } else {
           setError("Verifique os campos preenchidos (senha mínima de 8 caracteres).");

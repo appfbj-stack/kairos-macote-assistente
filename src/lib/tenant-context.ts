@@ -4,6 +4,7 @@ import {
   type TenantAccessEvaluation,
   type TenantLifecycleStatus,
 } from "@/lib/lifecycle";
+import { resolveEffectiveQuotaLimits } from "@/lib/usage/guard";
 
 export interface TenantRuntimeContext {
   tenantId: string;
@@ -86,7 +87,7 @@ export async function loadTenantRuntimeContext(
      JOIN tenant_members tm ON tm.tenant_id = t.id AND tm.user_id = $2
      JOIN users u ON u.id = tm.user_id
      LEFT JOIN subscriptions s ON s.tenant_id = t.id
-     LEFT JOIN plans p ON p.id = COALESCE(s.plan_id, t.plan_id)
+     LEFT JOIN plans p ON p.id = CASE WHEN s.status = 'active' THEN s.plan_id ELSE t.plan_id END
      LEFT JOIN whatsapp_sessions ws ON ws.tenant_id = t.id
      WHERE t.id = $1
      LIMIT 1`,
@@ -113,6 +114,16 @@ export async function loadTenantRuntimeContext(
     );
   }
 
+  const effectiveLimits = resolveEffectiveQuotaLimits(
+    {
+      maxMessagesMonth: row.max_messages_month ?? 1500,
+      maxTokensMonth: row.max_tokens_month ?? 1500000,
+      maxAgentRunsMonth: row.max_agent_runs_month ?? 2000,
+      maxToolCallsMonth: row.max_tool_calls_month ?? 3000,
+    },
+    row.subscription_status,
+  );
+
   return {
     tenantId: row.tenant_id,
     tenantName: row.tenant_name,
@@ -129,10 +140,10 @@ export async function loadTenantRuntimeContext(
     planSlug: row.plan_slug,
     planName: row.plan_name,
     planPriceCents: row.plan_price_cents,
-    maxMessagesMonth: row.max_messages_month ?? 1500,
-    maxTokensMonth: row.max_tokens_month ?? 1500000,
-    maxAgentRunsMonth: row.max_agent_runs_month ?? 2000,
-    maxToolCallsMonth: row.max_tool_calls_month ?? 3000,
+    maxMessagesMonth: effectiveLimits.maxMessagesMonth,
+    maxTokensMonth: effectiveLimits.maxTokensMonth,
+    maxAgentRunsMonth: effectiveLimits.maxAgentRunsMonth,
+    maxToolCallsMonth: effectiveLimits.maxToolCallsMonth,
     whatsappStatus: row.whatsapp_status ?? "disconnected",
     whatsappSessionName: row.whatsapp_session_name,
     whatsappPhone: row.whatsapp_phone,

@@ -7,7 +7,8 @@ import {
   generateConversationReportHeuristic,
 } from "@/lib/intelligence/tools";
 import { evaluateTenantAccess, type TenantLifecycleStatus } from "@/lib/lifecycle";
-import { checkTenantAiQuota } from "@/lib/usage/guard";
+import { checkTenantAiQuota, resolveEffectiveQuotaLimits } from "@/lib/usage/guard";
+import { loadTenantMonthlyUsage } from "@/lib/usage/quota-db";
 import {
   detectWahaAudioMedia,
   synthesizeSpeechBuffer,
@@ -134,7 +135,7 @@ export async function POST(req: NextRequest) {
      FROM whatsapp_sessions ws
      JOIN tenants t ON t.id = ws.tenant_id
      LEFT JOIN subscriptions s ON s.tenant_id = t.id
-     LEFT JOIN plans p ON p.id = COALESCE(s.plan_id, t.plan_id)
+     LEFT JOIN plans p ON p.id = CASE WHEN s.status = 'active' THEN s.plan_id ELSE t.plan_id END
      WHERE ws.session_name = $1
      LIMIT 1`,
     [sessionName],
@@ -177,9 +178,42 @@ export async function POST(req: NextRequest) {
   let detectedPixReceipt = false;
   let pixReceiptSummary = "";
 
-  if (!fromMe && !messageText && resolvedPhone) {
-    const audioInfo = detectWahaAudioMedia(body.payload);
-    if (audioInfo.isAudio) {
+  const access = evaluateTenantAccess({
+    status: ctx.tenant_status,
+    trialStartsAt: new Date(ctx.trial_starts_at),
+    trialEndsAt: new Date(ctx.trial_ends_at),
+    trialDay8NotifiedAt: ctx.trial_day8_notified_at ? new Date(ctx.trial_day8_notified_at) : null,
+    subscriptionStatus: ctx.subscription_status,
+  });
+
+  const effectiveLimits = resolveEffectiveQuotaLimits(
+    {
+      maxMessagesMonth: ctx.max_messages_month,
+      maxTokensMonth: ctx.max_tokens_month,
+      maxAgentRunsMonth: ctx.max_agent_runs_month,
+      maxToolCallsMonth: ctx.max_tool_calls_month,
+    },
+    ctx.subscription_status,
+  );
+
+  let preMediaUsage: Awaited<ReturnType<typeof loadTenantMonthlyUsage>> | null = null;
+  let preMediaQuotaAllowed = access.aiAllowed && ctx.auto_reply_enabled;
+
+  const audioInfo = !fromMe && !messageText && resolvedPhone ? detectWahaAudioMedia(body.payload) : null;
+  const imageInfo =
+    !fromMe && resolvedPhone && !(audioInfo && audioInfo.isAudio)
+      ? detectWahaImageMedia(body.payload)
+      : null;
+
+  if (preMediaQuotaAllowed && ((audioInfo && audioInfo.isAudio) || (imageInfo && imageInfo.isImage))) {
+    preMediaUsage = await loadTenantMonthlyUsage(pool, ctx.tenant_id);
+    preMediaQuotaAllowed = checkTenantAiQuota(effectiveLimits, preMediaUsage).allowed;
+  }
+
+  if (audioInfo && audioInfo.isAudio) {
+    if (!preMediaQuotaAllowed) {
+      storedInboundBody = "[Áudio recebido]";
+    } else {
       const downloaded = audioInfo.mediaUrl
         ? await adapter.downloadMedia(audioInfo.mediaUrl)
         : null;
@@ -192,6 +226,13 @@ export async function POST(req: NextRequest) {
           wasInboundAudio = true;
           messageText = stt.text;
           storedInboundBody = `[Áudio transcrito]: ${stt.text}`;
+          await pool
+            .query(
+              `INSERT INTO ai_usage_ledger (tenant_id, source, model, prompt_tokens, completion_tokens, tool_calls)
+               VALUES ($1, 'whatsapp_stt', $2, 1500, 200, 0)`,
+              [ctx.tenant_id, stt.provider],
+            )
+            .catch(() => {});
         } else {
           audioTranscriptionUnavailable = true;
           storedInboundBody = "[Áudio recebido]";
@@ -203,13 +244,14 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  if (!fromMe && !wasInboundAudio && !audioTranscriptionUnavailable && resolvedPhone) {
-    const imageInfo = detectWahaImageMedia(body.payload);
-    if (imageInfo.isImage) {
+  if (imageInfo && imageInfo.isImage) {
+    const caption = imageInfo.caption || messageText;
+    if (!preMediaQuotaAllowed) {
+      storedInboundBody = caption ? `[Imagem recebida]: ${caption}` : "[Imagem recebida]";
+    } else {
       const downloaded = imageInfo.mediaUrl
         ? await adapter.downloadMedia(imageInfo.mediaUrl)
         : null;
-      const caption = imageInfo.caption || messageText;
       if (downloaded) {
         const vision = await analyzeImageBuffer(
           downloaded.buffer,
@@ -222,6 +264,13 @@ export async function POST(req: NextRequest) {
           pixReceiptSummary = vision.description;
           messageText = `${caption ? `Legenda do cliente: ${caption}\n` : ""}Análise visual da imagem enviada pelo cliente: ${vision.description}`;
           storedInboundBody = `[Imagem analisada${vision.isPixReceipt ? " · Comprovante PIX" : ""}]: ${caption ? `${caption} — ` : ""}${vision.description}`;
+          await pool
+            .query(
+              `INSERT INTO ai_usage_ledger (tenant_id, source, model, prompt_tokens, completion_tokens, tool_calls)
+               VALUES ($1, 'whatsapp_vision', $2, 1500, 250, 0)`,
+              [ctx.tenant_id, vision.provider],
+            )
+            .catch(() => {});
         } else if (!messageText) {
           imageVisionUnavailable = true;
           storedInboundBody = "[Imagem recebida]";
@@ -237,7 +286,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  if (!resolvedPhone || (!messageText && !audioTranscriptionUnavailable && !imageVisionUnavailable)) {
+  if (!resolvedPhone || (!storedInboundBody && !messageText && !audioTranscriptionUnavailable && !imageVisionUnavailable)) {
     console.info("[webhooks/waha] ignored message", {
       sessionName,
       event: body.event,
@@ -369,14 +418,6 @@ export async function POST(req: NextRequest) {
   }
 
   // Gate 1: Ciclo de vida (bloqueia automaticamente após 10 dias sem contratação).
-  const access = evaluateTenantAccess({
-    status: ctx.tenant_status,
-    trialStartsAt: new Date(ctx.trial_starts_at),
-    trialEndsAt: new Date(ctx.trial_ends_at),
-    trialDay8NotifiedAt: ctx.trial_day8_notified_at ? new Date(ctx.trial_day8_notified_at) : null,
-    subscriptionStatus: ctx.subscription_status,
-  });
-
   const phonePaused = isAiTemporarilyPaused(initialPausedUntil);
   if (
     !access.whatsappAllowed ||
@@ -430,37 +471,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ai_executed: false, reason: "image_vision_unavailable" });
   }
 
-  // Gate 2: Controle de consumo mensal de IA por plano.
-  const usageRes = await pool.query<{
-    messages: string;
-    tokens: string;
-    runs: string;
-    tools: string;
-  }>(
-    `SELECT
-       COUNT(*)::text AS runs,
-       COALESCE(SUM(prompt_tokens + completion_tokens), 0)::text AS tokens,
-       COALESCE(SUM(tool_calls), 0)::text AS tools,
-       (SELECT COUNT(*) FROM messages m WHERE m.tenant_id = $1 AND m.created_at >= date_trunc('month', now()))::text AS messages
-     FROM ai_usage_ledger
-     WHERE tenant_id = $1 AND created_at >= date_trunc('month', now())`,
-    [ctx.tenant_id],
-  );
-  const u = usageRes.rows[0];
-  const quota = checkTenantAiQuota(
-    {
-      maxMessagesMonth: ctx.max_messages_month,
-      maxTokensMonth: ctx.max_tokens_month,
-      maxAgentRunsMonth: ctx.max_agent_runs_month,
-      maxToolCallsMonth: ctx.max_tool_calls_month,
-    },
-    {
-      messages: Number(u?.messages ?? 0),
-      tokens: Number(u?.tokens ?? 0),
-      agentRuns: Number(u?.runs ?? 0),
-      toolCalls: Number(u?.tools ?? 0),
-    },
-  );
+  // Gate 2: Controle de consumo mensal de IA por plano e teto do trial 10 dias.
+  const currentUsage = await loadTenantMonthlyUsage(pool, ctx.tenant_id);
+  const quota = checkTenantAiQuota(effectiveLimits, currentUsage);
   if (!quota.allowed) {
     return NextResponse.json({ ok: true, ai_executed: false, reason: `quota_exceeded:${quota.exceededMetric}` });
   }

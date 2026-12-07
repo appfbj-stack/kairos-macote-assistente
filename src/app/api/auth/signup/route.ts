@@ -6,9 +6,12 @@ import { hashPassword } from "@/lib/auth/password";
 import { attachSessionCookie, signSessionToken } from "@/lib/auth/session";
 import { getPool } from "@/lib/db";
 import { createTrialWindow } from "@/lib/lifecycle";
+import { checkRateLimit, extractClientIp } from "@/lib/security/rate-limit";
 import { buildTenantSessionName } from "@/lib/whatsapp/adapter";
 
 export const dynamic = "force-dynamic";
+
+const ONE_HOUR_MS = 60 * 60 * 1000;
 
 const signupSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
@@ -40,6 +43,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: "validation_error", issues: parsed.error.flatten().fieldErrors },
       { status: 400 },
+    );
+  }
+
+  const ip = extractClientIp(req);
+  const ipLimit = checkRateLimit(`signup:ip:${ip}`, 5, ONE_HOUR_MS);
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      { error: "too_many_signups" },
+      { status: 429, headers: { "Retry-After": String(ipLimit.retryAfterSeconds) } },
     );
   }
 

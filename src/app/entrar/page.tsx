@@ -26,7 +26,11 @@ export default function EntrarPage() {
 
       const data = await res.json();
       if (!res.ok) {
-        setError("E-mail ou senha incorretos.");
+        if (res.status === 429) {
+          setError("Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente.");
+        } else {
+          setError("E-mail ou senha incorretos.");
+        }
         return;
       }
 
