@@ -7,7 +7,7 @@ export const metadata: Metadata = {
     "Você cuida da sua empresa. O KAIROS cuida dos primeiros atendimentos. Receba contatos, responda dúvidas e encaminhe oportunidades no WhatsApp.",
   icons: {
     icon: "/mascot/kairos-avatar.webp",
-    apple: "/mascot/kairos-avatar.png",
+    apple: "/mascot/kairos-avatar-180.png",
   },
 };
 

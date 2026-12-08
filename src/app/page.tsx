@@ -58,7 +58,7 @@ const TOOLS_SHOWCASE = [
     badge: "Voz & Áudio",
     title: "Áudio no WhatsApp e voz no painel",
     description:
-      "Transcreve áudios dos clientes no WhatsApp, oferece resposta opcional em áudio e conversa por voz direto no navegador em Meu Assistente.",
+      "Transcreve áudios dos clientes no WhatsApp, responde em voz quando o cliente pede e conversa por voz direto no navegador em Meu Assistente.",
   },
   {
     icon: Brain,
@@ -130,6 +130,10 @@ const FAQS = [
   {
     q: "O KAIROS entende áudios e fotos (como comprovantes PIX) no WhatsApp?",
     a: "Sim. O KAIROS transcreve mensagens de voz dos clientes e lê fotos enviadas (peças, receitas, produtos e comprovantes PIX), criando automaticamente uma tarefa prioritária de conferência quando recebe um comprovante.",
+  },
+  {
+    q: "Ele responde por voz no WhatsApp?",
+    a: "Ele atende normalmente em texto. Se o cliente pedir (por exemplo, \"me responda falando\"), ele responde em áudio na hora.",
   },
   {
     q: "Ele consegue agendar horários e enviar lembretes sozinho?",

@@ -9,6 +9,18 @@ FROM base AS builder
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
+
+# Gate de CI no proprio build: typecheck + testes rodam ANTES do bundle.
+# Se qualquer um falhar, o build quebra e o container anterior continua no ar.
+# Escape hatch: SKIP_VERIFY=true (build_args no docker-compose.yml).
+ARG SKIP_VERIFY=false
+RUN if [ "$SKIP_VERIFY" = "true" ]; then \
+      echo "SKIP_VERIFY=true: gate de verificacao pulado neste build."; \
+    else \
+      echo "Gate de verificacao: typecheck + testes"; \
+      npm run typecheck && npm test; \
+    fi
+
 RUN npm run build
 
 FROM base AS runner

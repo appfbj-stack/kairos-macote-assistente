@@ -3,9 +3,11 @@ import { z } from "zod";
 import { readSessionFromRequest } from "@/lib/auth/session";
 import { getPool } from "@/lib/db";
 import {
-  computeReminderSendAt,
+  computeReminderSendTimes,
+  describeReminderTiming,
   hasAppointmentConflict,
 } from "@/lib/intelligence/tools";
+import { parseReminderOffsetsText } from "@/lib/reminders/offsets-parser";
 import { dispatchDueReminders } from "@/lib/reminders/runner";
 import { getBrazilPhoneVariants, normalizeWhatsAppPhone } from "@/lib/whatsapp/adapter";
 
@@ -91,6 +93,7 @@ const operationActionSchema = z.discriminatedUnion("action", [
     durationMinutes: z.number().int().min(15).max(480).optional().default(60),
     notes: z.string().trim().max(500).optional(),
     autoReminder: z.boolean().optional().default(true),
+    reminderOffsetsText: z.string().trim().max(200).optional(),
   }),
   z.object({
     action: z.literal("update_appointment_status"),
@@ -239,8 +242,10 @@ export async function POST(req: NextRequest) {
       );
 
       if (payload.autoReminder && contact.phone) {
-        const sendAt = computeReminderSendAt(startsAt, 120);
-        if (sendAt) {
+        const offsets = parseReminderOffsetsText(payload.reminderOffsetsText);
+        const sendTimes = computeReminderSendTimes(startsAt, offsets.length > 0 ? offsets : [120]);
+
+        for (const sendAt of sendTimes) {
           const timeText = startsAt.toLocaleTimeString("pt-BR", {
             hour: "2-digit",
             minute: "2-digit",
@@ -254,7 +259,7 @@ export async function POST(req: NextRequest) {
               contact.contactId,
               apptRes.rows[0].id,
               contact.phone,
-              `Olá! Lembrete do seu agendamento "${payload.title}" às ${timeText}.`,
+              `Olá! Lembrete do seu agendamento "${payload.title}" ${describeReminderTiming(startsAt, sendAt)} às ${timeText}.`,
               sendAt,
             ],
           );

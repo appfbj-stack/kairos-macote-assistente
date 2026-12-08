@@ -15,7 +15,9 @@ export const createAppointmentSchema = z.object({
   starts_at_iso: z.string().trim().min(10).max(64),
   duration_minutes: z.number().int().min(15).max(480).optional().default(60),
   notes: z.string().trim().max(500).optional().default(""),
-  auto_reminder_minutes_before: z.number().int().min(10).max(43200).optional().default(120),
+  auto_reminder_minutes_before: z.number().int().min(10).max(10080).optional().default(120),
+  /** Antecedências em minutos: 1440 = 1 dia antes, 180 = 3 horas antes. */
+  reminder_offsets_minutes: z.array(z.number().int().min(10).max(10080)).max(6).optional(),
 });
 
 export const cancelAppointmentSchema = z.object({
@@ -169,6 +171,119 @@ export function computeReminderSendAt(
   }
 
   return null;
+}
+
+/**
+ * Normaliza as antecedências pedidas em minutos, removendo duplicados e
+ * ordenando da mais distante para a mais próxima.
+ */
+export function resolveReminderOffsets(
+  offsets: number[] | undefined,
+  fallbackMinutes: number = 120,
+): number[] {
+  const source =
+    Array.isArray(offsets) && offsets.length > 0 ? offsets : [fallbackMinutes];
+  const valid = source.filter(
+    (value) => Number.isFinite(value) && value >= 10 && value <= 10080,
+  );
+  const unique = Array.from(new Set(valid));
+  if (unique.length === 0) {
+    return [fallbackMinutes];
+  }
+  return unique.sort((a, b) => b - a);
+}
+
+/**
+ * Calcula TODOS os momentos de lembrete para um compromisso.
+ *
+ * Cada antecedência pedida gera um lembrete. Antecedências cujo momento já
+ * passou são descartadas — mas, se nenhuma sobrar, aplica-se o fallback de
+ * 30 minutos antes para garantir ao menos um aviso.
+ */
+export function computeReminderSendTimes(
+  startsAt: Date,
+  offsetsMinutes: number[],
+  now: Date = new Date(),
+): Date[] {
+  const startMs = startsAt.getTime();
+  const nowMs = now.getTime();
+  if (!Number.isFinite(startMs) || startMs <= nowMs + 5 * 60_000) {
+    return [];
+  }
+
+  const sorted = resolveReminderOffsets(offsetsMinutes);
+  const valid: Date[] = [];
+
+  for (const offset of sorted) {
+    const sendAt = new Date(startMs - offset * 60_000);
+    if (sendAt.getTime() > nowMs + 5 * 60_000) {
+      valid.push(sendAt);
+    }
+  }
+
+  if (valid.length === 0) {
+    const fallback = new Date(startMs - 30 * 60_000);
+    if (fallback.getTime() > nowMs + 5 * 60_000) {
+      valid.push(fallback);
+    }
+  }
+
+  return valid;
+}
+
+const SAO_PAULO_TZ = "America/Sao_Paulo";
+
+function dayKeyInSaoPaulo(date: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: SAO_PAULO_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+/**
+ * Descreve o dia do compromisso em relação ao dia do lembrete.
+ * Ex.: "hoje", "amanhã", "depois de amanhã", "dia 12/12".
+ */
+export function describeReminderTiming(startsAt: Date, sendAt: Date): string {
+  const startDay = Date.parse(dayKeyInSaoPaulo(startsAt));
+  const sendDay = Date.parse(dayKeyInSaoPaulo(sendAt));
+  if (!Number.isFinite(startDay) || !Number.isFinite(sendDay)) {
+    return "no dia do compromisso";
+  }
+
+  const diffDays = Math.round((startDay - sendDay) / 86_400_000);
+  if (diffDays <= 0) return "hoje";
+  if (diffDays === 1) return "amanhã";
+  if (diffDays === 2) return "depois de amanhã";
+
+  const label = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: SAO_PAULO_TZ,
+    day: "2-digit",
+    month: "2-digit",
+  }).format(startsAt);
+  return `dia ${label}`;
+}
+
+/**
+ * Monta o texto do lembrete com a referência de data correta
+ * (evita dizer "hoje" num lembrete enviado um dia antes).
+ */
+export function buildAppointmentReminderMessage(
+  contactName: string | undefined | null,
+  title: string,
+  startsAt: Date,
+  sendAt: Date,
+): string {
+  const timeText = startsAt.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: SAO_PAULO_TZ,
+  });
+  const when = describeReminderTiming(startsAt, sendAt);
+  const greeting = contactName?.trim() ? `Olá, ${contactName.trim()}!` : "Olá!";
+  return `${greeting} Passando para lembrar do seu compromisso "${title}" ${when} às ${timeText}. Qualquer imprevisto, me avise por aqui.`;
 }
 
 export interface HeuristicConversationReport {
@@ -368,22 +483,21 @@ export async function executeAgentActions(
         const appointmentId = apptRes.rows[0].id;
         executedCount += 1;
 
-        const reminderAt = computeReminderSendAt(
-          startsAt,
+        // Gera um lembrete para cada antecedência pedida (ex.: 1 dia antes + 3 horas antes).
+        const offsets = resolveReminderOffsets(
+          action.reminder_offsets_minutes,
           action.auto_reminder_minutes_before ?? 120,
         );
-        if (reminderAt && ctx.contactPhone) {
-          const dateText = startsAt.toLocaleDateString("pt-BR", {
-            day: "2-digit",
-            month: "2-digit",
-            timeZone: "America/Sao_Paulo",
-          });
-          const timeText = startsAt.toLocaleTimeString("pt-BR", {
-            hour: "2-digit",
-            minute: "2-digit",
-            timeZone: "America/Sao_Paulo",
-          });
-          const reminderText = `Olá${ctx.contactName ? `, ${ctx.contactName}` : ""}! Passando para lembrar do seu compromisso "${action.title}" no dia ${dateText} às ${timeText}. Qualquer imprevisto, me avise por aqui.`;
+        const reminderTimes = computeReminderSendTimes(startsAt, offsets);
+
+        for (const reminderAt of reminderTimes) {
+          if (!ctx.contactPhone) break;
+          const reminderText = buildAppointmentReminderMessage(
+            ctx.contactName,
+            action.title,
+            startsAt,
+            reminderAt,
+          );
           await pool.query(
             `INSERT INTO reminders (tenant_id, contact_id, conversation_id, appointment_id, target_phone, message, send_at, status)
              VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')`,
