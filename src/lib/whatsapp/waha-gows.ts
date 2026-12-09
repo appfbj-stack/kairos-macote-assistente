@@ -100,6 +100,20 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
     };
   }
 
+  private parseSessionPayload(json: {
+    status?: string;
+    me?: { id?: string };
+    engine?: { engine?: string } | string;
+  }): WhatsAppStatusResult {
+    const phone = json.me?.id ? json.me.id.split("@")[0]?.replace(/\D+/g, "") ?? null : null;
+    const engine = typeof json.engine === "string" ? json.engine : json.engine?.engine;
+    return {
+      status: mapWahaStatus(json.status),
+      phoneNumber: phone,
+      engine,
+    };
+  }
+
   async createAndStartSession(sessionName: string): Promise<WhatsAppStatusResult> {
     if (!this.baseUrl || !this.apiKey) {
       throw new Error("WAHA_GOWS_BASE_URL ou WAHA_GOWS_API_KEY não configurada.");
@@ -117,6 +131,45 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
           hmac: { key: this.webhookSecret },
         },
       ];
+    }
+
+    // Verifica antes se a sessão já existe para evitar 422 desnecessário no WAHA e preservar sessões WORKING.
+    const existingRes = await this.fetchFn(
+      `${this.baseUrl}/api/sessions/${encodeURIComponent(sessionName)}`,
+      { headers: { "X-Api-Key": this.apiKey } },
+    );
+
+    if (existingRes.ok) {
+      const existingJson = (await existingRes.json()) as {
+        status?: string;
+        me?: { id?: string };
+        engine?: { engine?: string } | string;
+      };
+      const rawStatus = String(existingJson.status ?? "").toUpperCase();
+      if (rawStatus === "WORKING") {
+        return this.parseSessionPayload(existingJson);
+      }
+
+      await this.fetchFn(
+        `${this.baseUrl}/api/sessions/${encodeURIComponent(sessionName)}`,
+        {
+          method: "PUT",
+          headers: this.headers(),
+          body: JSON.stringify({ config: sessionConfig }),
+        },
+      ).catch(() => {});
+
+      if (rawStatus !== "SCAN_QR_CODE" && rawStatus !== "STARTING") {
+        await this.fetchFn(
+          `${this.baseUrl}/api/sessions/${encodeURIComponent(sessionName)}/start`,
+          {
+            method: "POST",
+            headers: this.headers(),
+          },
+        );
+      }
+
+      return this.getStatus(sessionName);
     }
 
     const createRes = await this.fetchFn(`${this.baseUrl}/api/sessions`, {
@@ -184,13 +237,7 @@ export class WahaGowsAdapter implements WhatsAppAdapter {
       me?: { id?: string };
       engine?: { engine?: string } | string;
     };
-    const phone = json.me?.id ? json.me.id.split("@")[0]?.replace(/\D+/g, "") ?? null : null;
-    const engine = typeof json.engine === "string" ? json.engine : json.engine?.engine;
-    return {
-      status: mapWahaStatus(json.status),
-      phoneNumber: phone,
-      engine,
-    };
+    return this.parseSessionPayload(json);
   }
 
   async listContacts(sessionName: string): Promise<WhatsAppSyncedContact[]> {

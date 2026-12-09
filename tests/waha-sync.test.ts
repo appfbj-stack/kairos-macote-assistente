@@ -82,14 +82,19 @@ describe("WAHA GOWS contact & chat synchronization", () => {
   });
 
   it("registers per-session webhook config when creating a session", async () => {
+    let created = false;
     let capturedBody: { config?: { webhooks?: Array<{ url: string }> } } = {};
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/api/sessions")) {
+        created = true;
         capturedBody = JSON.parse(String(init?.body ?? "{}")) as {
           config?: { webhooks?: Array<{ url: string }> };
         };
         return new Response(JSON.stringify({ name: "ka_abc" }), { status: 201 });
+      }
+      if (!created && url.endsWith("/api/sessions/ka_abc")) {
+        return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
       }
       return new Response(JSON.stringify({ status: "SCAN_QR_CODE" }), { status: 200 });
     }) as unknown as typeof fetch;

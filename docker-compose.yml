@@ -1,10 +1,17 @@
 # KAIROS Assistente — Stack completa e isolada para Dokploy
 # Não compartilha banco de dados nem instância WAHA com o CRM atual.
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   kairos-assistente-db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_DB: kairos_assistente
       POSTGRES_USER: ${POSTGRES_USER:-kairos_assistente}
@@ -20,8 +27,13 @@ services:
       - kairos_assistente_internal
 
   kairos-assistente-waha:
-    image: devlikeapro/waha:gows
+    # Tag pinada (mesmo digest sha256:21fe3a3b... ja em producao na VPS).
+    # Para atualizar no futuro, troque WAHA_GOWS_IMAGE ou bumpe a tag testada (ex: gows-2026.12.1).
+    # NUNCA rode `docker compose down -v`: o volume waha_gows_sessions guarda as sessoes pareadas.
+    image: ${WAHA_GOWS_IMAGE:-devlikeapro/waha:gows-2026.11.1}
+    mem_limit: ${WAHA_GOWS_MEM_LIMIT:-512m}
     restart: unless-stopped
+    logging: *default-logging
     environment:
       WAHA_API_KEY: "sha512:${WAHA_GOWS_API_KEY_SHA512:?Defina WAHA_GOWS_API_KEY_SHA512 no ambiente}"
       WHATSAPP_DEFAULT_ENGINE: GOWS
@@ -45,6 +57,7 @@ services:
         # true = pula o gate (emergencia).
         SKIP_VERIFY: ${SKIP_VERIFY:-false}
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       kairos-assistente-db:
         condition: service_healthy
