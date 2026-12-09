@@ -306,6 +306,13 @@ export interface TtsOptions {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * Voz padrão do KAIROS: ID válido no catálogo MiniMax (PT-BR).
+ * `Portuguese_CalmWoman` NÃO existe no catálogo e fazia o TTS falhar em 100% das chamadas
+ * (resposta 200 com `base_resp.status_msg = "voice id not exist"`), travando a voz sob demanda.
+ */
+export const DEFAULT_MINIMAX_VOICE_ID = "Portuguese_SereneWoman";
+
 export type TtsResult =
   | { ok: true; buffer: Buffer; mimetype: string; provider: "openai_tts" | "minimax_t2a" }
   | { ok: false; reason: string };
@@ -364,57 +371,83 @@ export async function synthesizeSpeechBuffer(
   }
 
   if (minimaxKey) {
-    try {
-      const voiceId = (
-        options?.minimaxVoiceId ??
-        process.env.MINIMAX_VOICE_ID ??
-        "Portuguese_CalmWoman"
-      ).trim();
+    const configuredVoiceId = (
+      options?.minimaxVoiceId ??
+      process.env.MINIMAX_VOICE_ID ??
+      DEFAULT_MINIMAX_VOICE_ID
+    ).trim();
 
-      const res = await fetchFn("https://api.minimax.io/v1/t2a_v2", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${minimaxKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "speech-02-turbo",
-          text: cleanText,
-          stream: false,
-          voice_setting: {
-            voice_id: voiceId,
-            speed: 1,
-            vol: 1,
-            pitch: 0,
+    const requestMinimaxTts = async (voiceId: string): Promise<TtsResult> => {
+      try {
+        const res = await fetchFn("https://api.minimax.io/v1/t2a_v2", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${minimaxKey}`,
+            "Content-Type": "application/json",
           },
-          audio_setting: {
-            sample_rate: 32000,
-            bitrate: 128000,
-            format: "mp3",
-            channel: 1,
-          },
-        }),
-        signal: AbortSignal.timeout(25_000),
-      });
-      if (res.ok) {
+          body: JSON.stringify({
+            model: "speech-02-turbo",
+            text: cleanText,
+            stream: false,
+            voice_setting: {
+              voice_id: voiceId,
+              speed: 1,
+              vol: 1,
+              pitch: 0,
+            },
+            audio_setting: {
+              sample_rate: 32000,
+              bitrate: 128000,
+              format: "mp3",
+              channel: 1,
+            },
+          }),
+          signal: AbortSignal.timeout(25_000),
+        });
+        if (!res.ok) {
+          return { ok: false, reason: `minimax_tts_http_${res.status}` };
+        }
         const json = (await res.json()) as {
           data?: { audio?: string };
+          base_resp?: { status_code?: number; status_msg?: string };
         };
+        // O MiniMax responde 200 mesmo em erro de negocio (ex.: voice id inexistente).
+        if (json.base_resp?.status_code && json.base_resp.status_code !== 0) {
+          return {
+            ok: false,
+            reason: `minimax_tts_${json.base_resp.status_msg || json.base_resp.status_code}`,
+          };
+        }
         const hex = (json.data?.audio ?? "").trim();
         if (hex && /^[0-9a-fA-F]+$/.test(hex)) {
           const buf = Buffer.from(hex, "hex");
           if (buf.length > 0) {
             return { ok: true, buffer: buf, mimetype: "audio/mpeg", provider: "minimax_t2a" };
           }
-          lastReason = "empty_minimax_audio";
-        } else {
-          lastReason = "invalid_minimax_audio_hex";
+          return { ok: false, reason: "empty_minimax_audio" };
         }
-      } else {
-        lastReason = `minimax_tts_http_${res.status}`;
+        return { ok: false, reason: "invalid_minimax_audio_hex" };
+      } catch (err) {
+        return {
+          ok: false,
+          reason: err instanceof Error ? err.message : "minimax_tts_error",
+        };
       }
-    } catch (err) {
-      lastReason = err instanceof Error ? err.message : "minimax_tts_error";
+    };
+
+    const firstAttempt = await requestMinimaxTts(configuredVoiceId);
+    if (firstAttempt.ok) {
+      return firstAttempt;
+    }
+    lastReason = firstAttempt.reason;
+
+    // Voice ID configurado invalido/indisponivel: tenta a voz padrao do KAIROS antes de cair para texto.
+    if (configuredVoiceId !== DEFAULT_MINIMAX_VOICE_ID) {
+      const fallbackAttempt = await requestMinimaxTts(DEFAULT_MINIMAX_VOICE_ID);
+      if (fallbackAttempt.ok) {
+        return fallbackAttempt;
+      }
+      lastReason = fallbackAttempt.reason;
     }
   }
 
