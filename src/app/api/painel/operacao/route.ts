@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { readSessionFromRequest } from "@/lib/auth/session";
+import {
+  deleteItemFromTenantGoogleCalendar,
+  isBirthdayText,
+  syncItemToTenantGoogleCalendar,
+} from "@/lib/calendar/google-calendar";
 import { getPool } from "@/lib/db";
 import {
   computeReminderSendTimes,
@@ -266,12 +271,26 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      await syncItemToTenantGoogleCalendar(pool, session.tenantId, {
+        table: "appointments",
+        rowId: apptRes.rows[0].id,
+        title: payload.title,
+        description: [payload.contactName ? `Cliente: ${payload.contactName}` : "", payload.notes ?? ""]
+          .filter(Boolean)
+          .join("\n"),
+        startsAt,
+        endsAt,
+        isAnnualBirthday: isBirthdayText(payload.title, payload.notes),
+      });
+
       return NextResponse.json({ ok: true, id: apptRes.rows[0].id }, { status: 201 });
     }
 
     if (payload.action === "update_appointment_status") {
-      await pool.query(
-        `UPDATE appointments SET status = $3, updated_at = now() WHERE id = $1 AND tenant_id = $2`,
+      const updatedAppt = await pool.query<{ google_event_id: string | null }>(
+        `UPDATE appointments SET status = $3, updated_at = now()
+         WHERE id = $1 AND tenant_id = $2
+         RETURNING google_event_id`,
         [payload.appointmentId, session.tenantId, payload.status],
       );
       if (payload.status === "canceled") {
@@ -279,6 +298,11 @@ export async function POST(req: NextRequest) {
           `UPDATE reminders SET status = 'canceled', updated_at = now()
            WHERE tenant_id = $1 AND appointment_id = $2 AND status = 'pending'`,
           [session.tenantId, payload.appointmentId],
+        );
+        await deleteItemFromTenantGoogleCalendar(
+          pool,
+          session.tenantId,
+          updatedAppt.rows[0]?.google_event_id,
         );
       }
       return NextResponse.json({ ok: true });
@@ -306,14 +330,28 @@ export async function POST(req: NextRequest) {
          RETURNING id`,
         [session.tenantId, contact.contactId, contact.phone ?? normalized, payload.message, sendAt],
       );
+      await syncItemToTenantGoogleCalendar(pool, session.tenantId, {
+        table: "reminders",
+        rowId: res.rows[0].id,
+        title: `Lembrete: ${payload.message.slice(0, 140)}`,
+        description: payload.message,
+        startsAt: sendAt,
+        isAnnualBirthday: isBirthdayText(payload.message),
+      });
       return NextResponse.json({ ok: true, id: res.rows[0].id }, { status: 201 });
     }
 
     if (payload.action === "cancel_reminder") {
-      await pool.query(
+      const canceledRem = await pool.query<{ google_event_id: string | null }>(
         `UPDATE reminders SET status = 'canceled', updated_at = now()
-         WHERE id = $1 AND tenant_id = $2`,
+         WHERE id = $1 AND tenant_id = $2
+         RETURNING google_event_id`,
         [payload.reminderId, session.tenantId],
+      );
+      await deleteItemFromTenantGoogleCalendar(
+        pool,
+        session.tenantId,
+        canceledRem.rows[0]?.google_event_id,
       );
       return NextResponse.json({ ok: true });
     }
@@ -338,18 +376,36 @@ export async function POST(req: NextRequest) {
           validDue,
         ],
       );
+      if (validDue) {
+        await syncItemToTenantGoogleCalendar(pool, session.tenantId, {
+          table: "tasks",
+          rowId: res.rows[0].id,
+          title: payload.title,
+          description: payload.description ?? "",
+          startsAt: validDue,
+          isAnnualBirthday: isBirthdayText(payload.title, payload.description),
+        });
+      }
       return NextResponse.json({ ok: true, id: res.rows[0].id }, { status: 201 });
     }
 
     // update_task_status
-    await pool.query(
+    const updatedTask = await pool.query<{ google_event_id: string | null }>(
       `UPDATE tasks
        SET status = $3,
            completed_at = CASE WHEN $3 = 'done' THEN now() ELSE NULL END,
            updated_at = now()
-       WHERE id = $1 AND tenant_id = $2`,
+       WHERE id = $1 AND tenant_id = $2
+       RETURNING google_event_id`,
       [payload.taskId, session.tenantId, payload.status],
     );
+    if (payload.status === "canceled") {
+      await deleteItemFromTenantGoogleCalendar(
+        pool,
+        session.tenantId,
+        updatedTask.rows[0]?.google_event_id,
+      );
+    }
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("[painel/operacao POST] erro:", err);

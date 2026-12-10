@@ -36,6 +36,7 @@ export interface ParsedAdminScheduleCommand {
   reminderMinutesBefore: number;
   inferredDefaultTime: boolean;
   explicitPhone: string | null;
+  isAnnualBirthday: boolean;
 }
 
 const MONTH_MAP: Record<string, number> = {
@@ -128,7 +129,7 @@ export function isAdminConfigInquiry(message: string, topic = "auto"): boolean {
 }
 
 const SCHEDULE_INTENT_REGEX =
-  /\b(agenda|agendar|agende|compromisso|reuni[ãa]o|consulta|lembrete|me\s+lembr(?:e|ar)|lembre-me|marcar\s+(?:dia|hor[áa]rio|para|pra)|guard(?:ar|a|e)\s+(?:para\s+mim\s+)?(?:na|em)\s+(?:minha\s+)?agenda|coloc(?:ar|a|e)\s+na\s+agenda)\b/i;
+  /\b(agenda|agendar|agende|compromisso|reuni[ãa]o|consulta|anivers[áa]rio|niver|lembrete|me\s+lembr(?:e|ar)|lembre-me|marcar\s+(?:dia|hor[áa]rio|para|pra)|guard(?:ar|a|e)\s+(?:para\s+mim\s+)?(?:na|em)\s+(?:minha\s+)?agenda|coloc(?:ar|a|e)\s+na\s+agenda)\b/i;
 
 export function isAdminScheduleIntent(message: string, topic = "auto"): boolean {
   if (topic === "schedule") return true;
@@ -228,8 +229,10 @@ export function parseAdminScheduleCommand(
     withoutAdvance = withoutAdvance.replace(pat, " ");
   }
 
-  // 3. Tipo: compromisso de agenda vs lembrete simples
+  // 3. Tipo: compromisso de agenda (inclui aniversários) vs lembrete simples
+  const isAnnualBirthday = /\b(anivers[áa]rio|niver|birthday)\b/i.test(raw);
   const isAppointment =
+    isAnnualBirthday ||
     /(?:^|[\s,:;.!?-])(agenda|agendar|agende|compromisso|reuni[ãa]o|consulta|marc(?:ar|a|e)|guard(?:ar|a|e)\s+(?:para\s+mim\s+)?(?:na|em)\s+(?:minha\s+)?agenda|coloc(?:ar|a|e)\s+na\s+agenda)(?=$|[\s,:;.!?-])/i.test(
       raw,
     );
@@ -371,6 +374,7 @@ export function parseAdminScheduleCommand(
     reminderMinutesBefore,
     inferredDefaultTime,
     explicitPhone,
+    isAnnualBirthday,
   };
 }
 

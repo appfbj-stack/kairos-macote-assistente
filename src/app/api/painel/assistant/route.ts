@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { readSessionFromRequest } from "@/lib/auth/session";
+import { isBirthdayText, syncItemToTenantGoogleCalendar } from "@/lib/calendar/google-calendar";
 import { getPool } from "@/lib/db";
 import { loadTenantRuntimeContext } from "@/lib/tenant-context";
 import {
@@ -447,6 +448,7 @@ export async function POST(req: NextRequest) {
         durationMinutes: number;
         notes: string;
         reminderMinutesBefore: number;
+        isAnnualBirthday?: boolean;
       }): Promise<string> {
         const endsAt = new Date(params.startsAt.getTime() + params.durationMinutes * 60_000);
         if (hasAppointmentConflict(upcomingAppointments, params.startsAt, endsAt)) {
@@ -466,7 +468,21 @@ export async function POST(req: NextRequest) {
             params.notes,
           ],
         );
+        const appointmentId = apptRes.rows[0].id;
         updatedField = "appointments";
+
+        const gcalResult = await syncItemToTenantGoogleCalendar(pool, tenantId, {
+          table: "appointments",
+          rowId: appointmentId,
+          title: params.title,
+          description: params.notes,
+          startsAt: params.startsAt,
+          endsAt,
+          isAnnualBirthday: params.isAnnualBirthday ?? isBirthdayText(params.title, params.notes),
+        });
+        const gcalLine = gcalResult.synced
+          ? "\nAvisos no celular (1 dia antes e 1 hora antes) programados automaticamente na sua agenda."
+          : "";
 
         const reminderAt = computeReminderSendAt(
           params.startsAt,
@@ -479,37 +495,41 @@ export async function POST(req: NextRequest) {
              VALUES ($1, NULL, NULL, $2, $3, $4, $5, 'pending')`,
             [
               tenantId,
-              apptRes.rows[0].id,
+              appointmentId,
               targetPhone,
               reminderMessage,
               reminderAt,
             ],
           );
           updatedField = "appointments_and_reminders";
-          return `Compromisso "${params.title}" salvo na Agenda para ${formatBrDateTime(params.startsAt)}.\nLembrete automático programado no WhatsApp (${targetPhone}) para ${formatBrDateTime(reminderAt)}.\nVocê pode acompanhar tudo na aba Operação.`;
+          return `Compromisso "${params.title}" salvo na Agenda para ${formatBrDateTime(params.startsAt)}.\nLembrete automático programado no WhatsApp (${targetPhone}) para ${formatBrDateTime(reminderAt)}.${gcalLine}\nVocê pode acompanhar tudo na aba Operação.`;
         }
 
         if (!targetPhone) {
-          return `Compromisso "${params.title}" salvo na Agenda para ${formatBrDateTime(params.startsAt)}.\nConecte um número em Conta / WhatsApp para eu conseguir disparar o lembrete automático no seu WhatsApp.`;
+          return `Compromisso "${params.title}" salvo na Agenda para ${formatBrDateTime(params.startsAt)}.${gcalLine}\nConecte um número em Conta / WhatsApp para eu conseguir disparar também o lembrete automático no seu WhatsApp.`;
         }
 
-        return `Compromisso "${params.title}" salvo na Agenda para ${formatBrDateTime(params.startsAt)}. Você pode acompanhar tudo na aba Operação.`;
+        return `Compromisso "${params.title}" salvo na Agenda para ${formatBrDateTime(params.startsAt)}.${gcalLine} Você pode acompanhar tudo na aba Operação.`;
       }
 
       if (parsedSchedule) {
         if (parsedSchedule.kind === "appointment") {
           reply = await saveOwnerAppointment({
             title: parsedSchedule.title,
-            serviceName: "Compromisso pessoal",
+            serviceName: parsedSchedule.isAnnualBirthday ? "Aniversário" : "Compromisso pessoal",
             startsAt: parsedSchedule.startsAt,
             durationMinutes: 60,
-            notes: "Agendado via Meu Assistente",
+            notes: parsedSchedule.isAnnualBirthday
+              ? "Aniversário anual salvo via Meu Assistente"
+              : "Agendado via Meu Assistente",
             reminderMinutesBefore: parsedSchedule.reminderMinutesBefore,
+            isAnnualBirthday: parsedSchedule.isAnnualBirthday,
           });
         } else if (targetPhone && parsedSchedule.startsAt.getTime() > Date.now()) {
-          await pool.query(
+          const remInsert = await pool.query<{ id: string }>(
             `INSERT INTO reminders (tenant_id, contact_id, conversation_id, target_phone, message, send_at, status)
-             VALUES ($1, NULL, NULL, $2, $3, $4, 'pending')`,
+             VALUES ($1, NULL, NULL, $2, $3, $4, 'pending')
+             RETURNING id`,
             [
               session.tenantId,
               targetPhone,
@@ -517,16 +537,37 @@ export async function POST(req: NextRequest) {
               parsedSchedule.startsAt,
             ],
           );
+          const gcalRem = await syncItemToTenantGoogleCalendar(pool, session.tenantId, {
+            table: "reminders",
+            rowId: remInsert.rows[0].id,
+            title: `Lembrete: ${parsedSchedule.title}`,
+            description: "Lembrete pessoal salvo via Meu Assistente",
+            startsAt: parsedSchedule.startsAt,
+            isAnnualBirthday: parsedSchedule.isAnnualBirthday,
+          });
           updatedField = "reminders";
-          reply = `Lembrete salvo para ${formatBrDateTime(parsedSchedule.startsAt)} no WhatsApp (${targetPhone}): "${parsedSchedule.title}". Você pode acompanhar na aba Operação.`;
+          const gcalNote = gcalRem.synced ? " Lembrete também ativo no seu celular!" : "";
+          reply = `Lembrete salvo para ${formatBrDateTime(parsedSchedule.startsAt)} no WhatsApp (${targetPhone}): "${parsedSchedule.title}".${gcalNote} Você pode acompanhar na aba Operação.`;
         } else if (!targetPhone) {
-          await pool.query(
+          const taskInsert = await pool.query<{ id: string }>(
             `INSERT INTO tasks (tenant_id, title, description, priority, status, due_at, created_by)
-             VALUES ($1, $2, 'Lembrete criado via Meu Assistente (WhatsApp ainda não conectado).', 'medium', 'open', $3, 'human')`,
+             VALUES ($1, $2, 'Lembrete criado via Meu Assistente (WhatsApp ainda não conectado).', 'medium', 'open', $3, 'human')
+             RETURNING id`,
             [session.tenantId, parsedSchedule.title.slice(0, 180), parsedSchedule.startsAt],
           );
+          const gcalTask = await syncItemToTenantGoogleCalendar(pool, session.tenantId, {
+            table: "tasks",
+            rowId: taskInsert.rows[0].id,
+            title: parsedSchedule.title.slice(0, 180),
+            description: "Lembrete salvo via Meu Assistente",
+            startsAt: parsedSchedule.startsAt,
+            isAnnualBirthday: parsedSchedule.isAnnualBirthday,
+          });
           updatedField = "tasks";
-          reply = `Anotei "${parsedSchedule.title}" como tarefa com prazo para ${formatBrDateTime(parsedSchedule.startsAt)}. Assim que você conectar seu WhatsApp em Conta / WhatsApp, também passo a enviar o lembrete automático por mensagem.`;
+          const gcalNote = gcalTask.synced
+            ? " Aviso automático no celular já programado (1 dia antes e 1 hora antes)."
+            : "";
+          reply = `Anotei "${parsedSchedule.title}" para ${formatBrDateTime(parsedSchedule.startsAt)}.${gcalNote} Assim que você conectar seu WhatsApp em Conta / WhatsApp, também passo a enviar o lembrete automático por mensagem.`;
         } else {
           reply = "Esse horário já passou. Me informe uma data e horário futuros para eu programar o lembrete.";
         }
@@ -568,6 +609,7 @@ export async function POST(req: NextRequest) {
                     durationMinutes: act.duration_minutes ?? 60,
                     notes: act.notes || "Agendado via Meu Assistente",
                     reminderMinutesBefore: act.auto_reminder_minutes_before ?? 120,
+                    isAnnualBirthday: isBirthdayText(act.title, act.notes),
                   });
                   handledByAi = true;
                   break;
@@ -575,11 +617,20 @@ export async function POST(req: NextRequest) {
               } else if (act.type === "create_reminder") {
                 const sendAt = new Date(act.send_at_iso);
                 if (!Number.isNaN(sendAt.getTime()) && sendAt.getTime() > Date.now() && targetPhone) {
-                  await pool.query(
+                  const aiRemInsert = await pool.query<{ id: string }>(
                     `INSERT INTO reminders (tenant_id, contact_id, conversation_id, target_phone, message, send_at, status)
-                     VALUES ($1, NULL, NULL, $2, $3, $4, 'pending')`,
+                     VALUES ($1, NULL, NULL, $2, $3, $4, 'pending')
+                     RETURNING id`,
                     [session.tenantId, targetPhone, act.message, sendAt],
                   );
+                  await syncItemToTenantGoogleCalendar(pool, session.tenantId, {
+                    table: "reminders",
+                    rowId: aiRemInsert.rows[0].id,
+                    title: `Lembrete: ${act.message.slice(0, 140)}`,
+                    description: act.message,
+                    startsAt: sendAt,
+                    isAnnualBirthday: isBirthdayText(act.message),
+                  });
                   updatedField = "reminders";
                   reply = `Lembrete salvo para ${formatBrDateTime(sendAt)} no WhatsApp (${targetPhone}): "${act.message}".`;
                   handledByAi = true;

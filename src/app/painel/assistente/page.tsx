@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { GoogleCalendarBanner } from "@/components/GoogleCalendarBanner";
 import {
   ChevronDown,
   ChevronUp,
@@ -311,6 +312,8 @@ export default function MeuAssistentePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <GoogleCalendarBanner from="assistente" compact />
+
           {speaking && (
             <button
               type="button"

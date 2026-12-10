@@ -1,5 +1,10 @@
 import type { Pool } from "pg";
 import { z } from "zod";
+import {
+  deleteItemFromTenantGoogleCalendar,
+  isBirthdayText,
+  syncItemToTenantGoogleCalendar,
+} from "@/lib/calendar/google-calendar";
 
 export const saveContactMemorySchema = z.object({
   type: z.literal("save_contact_memory"),
@@ -483,6 +488,23 @@ export async function executeAgentActions(
         const appointmentId = apptRes.rows[0].id;
         executedCount += 1;
 
+        await syncItemToTenantGoogleCalendar(pool, ctx.tenantId, {
+          table: "appointments",
+          rowId: appointmentId,
+          title: action.title,
+          description: [
+            ctx.contactName || ctx.contactPhone
+              ? `Cliente: ${ctx.contactName || ctx.contactPhone}`
+              : "",
+            action.notes || "",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          startsAt,
+          endsAt,
+          isAnnualBirthday: isBirthdayText(action.title, action.notes),
+        });
+
         // Gera um lembrete para cada antecedência pedida (ex.: 1 dia antes + 3 horas antes).
         const offsets = resolveReminderOffsets(
           action.reminder_offsets_minutes,
@@ -516,7 +538,7 @@ export async function executeAgentActions(
       }
 
       if (action.type === "cancel_appointment") {
-        const canceledRes = await pool.query<{ id: string }>(
+        const canceledRes = await pool.query<{ id: string; google_event_id: string | null }>(
           `UPDATE appointments
            SET status = 'canceled',
                notes = CASE WHEN $3 <> '' THEN CONCAT(notes, CASE WHEN notes = '' THEN '' ELSE E'\n' END, 'Cancelado: ', $3) ELSE notes END,
@@ -527,7 +549,7 @@ export async function executeAgentActions(
              ORDER BY starts_at DESC
              LIMIT 1
            )
-           RETURNING id`,
+           RETURNING id, google_event_id`,
           [ctx.tenantId, ctx.contactId, action.reason || "Solicitado pelo cliente"],
         );
         if (canceledRes.rows[0]?.id) {
@@ -537,6 +559,11 @@ export async function executeAgentActions(
              WHERE tenant_id = $1 AND appointment_id = $2 AND status = 'pending'`,
             [ctx.tenantId, canceledRes.rows[0].id],
           );
+          await deleteItemFromTenantGoogleCalendar(
+            pool,
+            ctx.tenantId,
+            canceledRes.rows[0].google_event_id,
+          );
           executedCount += 1;
         }
         continue;
@@ -545,9 +572,10 @@ export async function executeAgentActions(
       if (action.type === "create_task") {
         const dueAt = action.due_at_iso ? new Date(action.due_at_iso) : null;
         const validDue = dueAt && !Number.isNaN(dueAt.getTime()) ? dueAt : null;
-        await pool.query(
+        const taskRes = await pool.query<{ id: string }>(
           `INSERT INTO tasks (tenant_id, contact_id, conversation_id, title, description, priority, status, due_at, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, 'ai')`,
+           VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, 'ai')
+           RETURNING id`,
           [
             ctx.tenantId,
             ctx.contactId,
@@ -558,6 +586,16 @@ export async function executeAgentActions(
             validDue,
           ],
         );
+        if (validDue) {
+          await syncItemToTenantGoogleCalendar(pool, ctx.tenantId, {
+            table: "tasks",
+            rowId: taskRes.rows[0].id,
+            title: action.title,
+            description: action.description || "",
+            startsAt: validDue,
+            isAnnualBirthday: isBirthdayText(action.title, action.description),
+          });
+        }
         executedCount += 1;
         continue;
       }
@@ -565,9 +603,10 @@ export async function executeAgentActions(
       if (action.type === "create_reminder") {
         const sendAt = new Date(action.send_at_iso);
         if (Number.isNaN(sendAt.getTime()) || sendAt.getTime() <= Date.now()) continue;
-        await pool.query(
+        const remRes = await pool.query<{ id: string }>(
           `INSERT INTO reminders (tenant_id, contact_id, conversation_id, target_phone, message, send_at, status)
-           VALUES ($1, $2, $3, $4, $5, $6, 'pending')`,
+           VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+           RETURNING id`,
           [
             ctx.tenantId,
             ctx.contactId,
@@ -577,6 +616,14 @@ export async function executeAgentActions(
             sendAt,
           ],
         );
+        await syncItemToTenantGoogleCalendar(pool, ctx.tenantId, {
+          table: "reminders",
+          rowId: remRes.rows[0].id,
+          title: `Lembrete: ${action.message.slice(0, 140)}`,
+          description: action.message,
+          startsAt: sendAt,
+          isAnnualBirthday: isBirthdayText(action.message),
+        });
         executedCount += 1;
         continue;
       }

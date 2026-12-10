@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { GoogleCalendarBanner } from "@/components/GoogleCalendarBanner";
 import {
   ArrowRight,
   Bell,
@@ -237,6 +238,8 @@ export default function OperacaoPage() {
           Tudo o que o KAIROS agenda, lembra, executa e resume automaticamente a partir do WhatsApp.
         </p>
       </div>
+
+      <GoogleCalendarBanner from="operacao" />
 
       {/* Abas */}
       <div className="flex flex-wrap gap-2">
