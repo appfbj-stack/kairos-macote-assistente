@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
+import { GoogleAuthButton } from "@/components/GoogleAuthButton";
 
 export default function EntrarPage() {
   const router = useRouter();
@@ -11,6 +12,7 @@ export default function EntrarPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const handleGoogleError = useCallback((msg: string) => setError(msg), []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -60,7 +62,9 @@ export default function EntrarPage() {
           </p>
         </div>
 
-        <div className="rounded-3xl border border-slate-800 bg-[#081833] p-6 sm:p-8 shadow-2xl">
+        <div className="rounded-3xl border border-slate-800 bg-[#081833] p-6 sm:p-8 shadow-2xl space-y-4">
+          <GoogleAuthButton mode="login" onError={handleGoogleError} />
+
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label htmlFor="email" className="block text-xs font-semibold text-slate-300 mb-1.5">

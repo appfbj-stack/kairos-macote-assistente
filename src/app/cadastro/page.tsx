@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, CheckCircle2, ShieldCheck } from "lucide-react";
+import { GoogleAuthButton } from "@/components/GoogleAuthButton";
 
 export default function CadastroPage() {
   const router = useRouter();
@@ -14,6 +15,7 @@ export default function CadastroPage() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const handleGoogleError = useCallback((msg: string) => setError(msg), []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -106,7 +108,11 @@ export default function CadastroPage() {
               Preencha seus dados para liberar seu assistente no WhatsApp.
             </p>
 
-            <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            <div className="mt-6">
+              <GoogleAuthButton mode="signup" onError={handleGoogleError} />
+            </div>
+
+            <form onSubmit={handleSubmit} className="mt-4 space-y-4">
               <div>
                 <label htmlFor="fullName" className="block text-xs font-semibold text-slate-300 mb-1.5">
                   Seu nome completo
