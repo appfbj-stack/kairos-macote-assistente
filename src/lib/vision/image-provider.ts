@@ -32,8 +32,8 @@ export function detectWahaImageMedia(
 
   const media = asRecord(payload.media);
   const mediaUrl = asString(media?.url) || asString(payload.mediaUrl) || null;
-  const rawMime = asString(media?.mimetype) || asString(payload.mimetype) || "image/jpeg";
-  const lowerMime = rawMime.toLowerCase();
+  const explicitMime = asString(media?.mimetype) || asString(payload.mimetype);
+  const lowerMime = explicitMime.toLowerCase();
 
   const data = asRecord(payload._data);
   const msgLower = asRecord(data?.message);
@@ -50,7 +50,7 @@ export function detectWahaImageMedia(
   return {
     isImage,
     mediaUrl,
-    mimetype: rawMime,
+    mimetype: explicitMime || "image/jpeg",
     caption,
   };
 }

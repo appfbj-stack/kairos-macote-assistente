@@ -46,6 +46,27 @@ describe("KAIROS WhatsApp Image & PIX Vision (Phase 4)", () => {
         media: { url: "/api/files/a.ogg", mimetype: "audio/ogg" },
       }).isImage,
     ).toBe(false);
+
+    expect(
+      detectWahaImageMedia({
+        body: "Olá, qual o horário?",
+      }).isImage,
+    ).toBe(false);
+
+    expect(
+      detectWahaImageMedia({
+        type: "chat",
+        body: "Ok",
+        hasMedia: false,
+      }).isImage,
+    ).toBe(false);
+
+    expect(
+      detectWahaImageMedia({
+        body: "Texto simples",
+        _data: { Message: { conversation: "Texto simples" } },
+      }).isImage,
+    ).toBe(false);
   });
 
   it("analyzes images via Gemini, OpenRouter, OpenAI with failover and detects PIX receipts", async () => {
